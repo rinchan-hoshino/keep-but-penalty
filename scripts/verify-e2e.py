@@ -7,32 +7,34 @@ import subprocess
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def discover_jdk21() -> str:
-    env_val = os.environ.get("JAVA_21_HOME")
+def discover_jdk(major: int) -> str:
+    env_key = f"JAVA_{major}_HOME"
+    env_val = os.environ.get(env_key)
     if env_val and Path(env_val, "bin/java").is_file():
         return env_val
     candidates = [
-        Path("/opt/jdks/21"),
-        Path("/opt/homebrew/opt/openjdk@21/libexec/openjdk.jdk/Contents/Home"),
-        Path("/Users/rin/Library/Java/JavaVirtualMachines/temurin-21.jdk/Contents/Home"),
+        Path(f"/opt/jdks/{major}"),
+        Path(f"/opt/homebrew/opt/openjdk@{major}/libexec/openjdk.jdk/Contents/Home"),
+        Path(f"/Users/rin/Library/Java/JavaVirtualMachines/temurin-{major}.jdk/Contents/Home"),
     ]
     for pattern in (
-        "/usr/lib/jvm/temurin-21-jdk-*",
-        "/opt/homebrew/Cellar/openjdk@21/*/libexec/openjdk.jdk/Contents/Home",
-        f"{Path.home()}/.gradle/jdks/*-21-*/Contents/Home",
+        f"/usr/lib/jvm/temurin-{major}-jdk-*",
+        f"/opt/homebrew/Cellar/openjdk@{major}/*/libexec/openjdk.jdk/Contents/Home",
+        f"{Path.home()}/.gradle/jdks/*-{major}-*/Contents/Home",
     ):
         for p in sorted(Path("/").glob(pattern.lstrip("/")), reverse=True):
             candidates.append(p)
     for c in candidates:
         if (c / "bin/java").is_file():
             return str(c)
-    raise RuntimeError("Could not find JDK 21; set JAVA_21_HOME")
+    raise RuntimeError(f"Could not find JDK {major}; set {env_key}")
 
 
 def main():
-    jdk21 = discover_jdk21()
+    jdk21 = discover_jdk(21)
+    jdk25 = discover_jdk(25)
     env = os.environ.copy()
-    env["JAVA_HOME"] = jdk21
+    env["JAVA_HOME"] = jdk25
 
     cmd = [
         str(ROOT / "gradlew"),
@@ -41,8 +43,9 @@ def main():
         ":neoforge:runGameTestServer",
         "-Pminecraft_version=1.21.1",
         "-Ploader=neoforge",
-        f"-Porg.gradle.java.installations.paths={jdk21}",
+        f"-Porg.gradle.java.installations.paths={jdk21},{jdk25}",
         "--no-configuration-cache",
+        "--max-workers=2",
     ]
     print("Running packaged-JAR E2E + ConfigScreen + Property + Architecture verification (1.21.1 NeoForge)...", flush=True)
     subprocess.run(cmd, cwd=ROOT, env=env, check=True)

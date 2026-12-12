@@ -2,6 +2,15 @@
 
 All notable changes to **Keep But Penalty** are documented in this file.
 
+## [2.0.6] - 2026-12-12
+
+### Added
+- **Minecraft `26.4` support**: Added `26.4` profiles for Fabric (`0.20.1`) and NeoForge (`26.4.0.21-beta`), expanding the build matrix to 12 targets (`1.20.1` Fabric/Forge, `1.21.1` / `26.1.2` / `26.2` / `26.3` / `26.4` Fabric/NeoForge).
+- **26.4 screen bridge**: Added thin `VersionedScreen` adapters (`v26_1` vs `v26_4`) for the single-argument `Screen.extractRenderState(GuiGraphicsExtractor)` signature introduced in Minecraft `26.4`.
+
+### Changed
+- **Build & guardrail hygiene**: Upgraded Gradle wrapper (`9.9.4`), `fabric-loom` (`1.20.1`), and `net.neoforged.moddev` (`2.0.150`); replaced version-string hardcodes with generic `mcAtLeast(major, minor)` checks; added permanent `*.refmap.json` ↔ `*.mixins.json` consistency guardrails in `scripts/build-matrix.py` and `ArchitectureContractTest`.
+
 ## [2.0.5] - 2026-11-28
 
 ### Changed

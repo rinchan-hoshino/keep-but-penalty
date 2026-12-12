@@ -38,6 +38,8 @@ class ArchitectureContractTest {
 
     private static final Pattern MIXIN_PACKAGE_PATTERN =
             Pattern.compile("\"package\"\\s*:\\s*\"([^\"]+)\"");
+    private static final Pattern MIXIN_REFMAP_PATTERN =
+            Pattern.compile("\"refmap\"\\s*:\\s*\"([^\"]+)\"");
     private static final Pattern MIXIN_ARRAY_PATTERN =
             Pattern.compile("\"(?:mixins|client|server)\"\\s*:\\s*\\[([^\\]]*)\\]", Pattern.DOTALL);
     private static final Pattern JSON_STRING_PATTERN =
@@ -118,10 +120,15 @@ class ArchitectureContractTest {
 
             // Reverse check (bytecode): every @Mixin class in the final JAR is declared
             Set<String> bytecodeMixins = new HashSet<>();
+            Set<String> refmaps = new HashSet<>();
             Enumeration<JarEntry> entries = jar.entries();
             while (entries.hasMoreElements()) {
                 JarEntry entry = entries.nextElement();
                 String name = entry.getName();
+                if (name.endsWith(".refmap.json")) {
+                    refmaps.add(name);
+                    continue;
+                }
                 if (!name.endsWith(".class")) {
                     continue;
                 }
@@ -129,6 +136,14 @@ class ArchitectureContractTest {
                 if (poolStrings.contains("Lorg/spongepowered/asm/mixin/Mixin;")) {
                     bytecodeMixins.add(name);
                 }
+            }
+
+            if (!refmaps.isEmpty()) {
+                Matcher refMatcher = MIXIN_REFMAP_PATTERN.matcher(json);
+                assertTrue(
+                        refMatcher.find() && refmaps.contains(refMatcher.group(1)),
+                        "keep_but_penalty.mixins.json in " + jarPath.getFileName()
+                                + " must declare \"refmap\" matching one of " + refmaps);
             }
 
             assertFalse(bytecodeMixins.isEmpty(), "Expected @Mixin-annotated classes in packaged JAR");

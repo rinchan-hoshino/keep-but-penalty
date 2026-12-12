@@ -10,7 +10,7 @@ import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Native zero-dependency configuration screen using vanilla Minecraft 26.x widgets. */
-public final class KeepButPenaltyConfigScreen extends Screen {
+public final class KeepButPenaltyConfigScreen extends VersionedScreen {
     private final Screen parent;
     private boolean keepInventory;
     private boolean skipOnPvp;
@@ -190,8 +190,7 @@ public final class KeepButPenaltyConfigScreen extends Screen {
     }
 
     @Override
-    public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-        super.extractRenderState(graphics, mouseX, mouseY, partialTick);
+    protected void renderScreenContent(GuiGraphicsExtractor graphics) {
         graphics.centeredText(this.font, this.title, this.width / 2, 12, 0xFFFFFFFF);
     }
 

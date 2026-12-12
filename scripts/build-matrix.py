@@ -106,6 +106,19 @@ def verify_jar(jar_path: Path, minecraft: str, loader: str):
             if expected not in names:
                 raise RuntimeError(f"Declared mixin missing from {jar_path.name}: {expected}")
 
+        refmaps = {n for n in names if n.endswith(".refmap.json")}
+        if refmaps:
+            mixin_configs = [n for n in names if n.endswith(".mixins.json")]
+            if not mixin_configs:
+                raise RuntimeError(f"JAR contains refmap(s) {sorted(refmaps)} without *.mixins.json: {jar_path.name}")
+            for cfg_name in mixin_configs:
+                cfg = json.loads(zf.read(cfg_name).decode("utf-8"))
+                refmap = cfg.get("refmap")
+                if not refmap or refmap not in refmaps:
+                    raise RuntimeError(
+                        f"Mixin config {cfg_name} in {jar_path.name} must declare a valid refmap from {sorted(refmaps)}, got: {refmap!r}"
+                    )
+
         for name in names:
             lower = name.lower()
             if "rinlib" in lower:
@@ -160,7 +173,8 @@ def main():
             continue
         loaders = profile["loaders"]
         env = os.environ.copy()
-        daemon_java = all_jdks.get(21) if profile["java"] < 21 else all_jdks[profile["java"]]
+        # Gradle 9.9 + fabric-loom 1.20+ run the daemon on JDK 25; Java 17/21 targets use Gradle toolchains.
+        daemon_java = all_jdks[max(all_jdks)]
         env["JAVA_HOME"] = daemon_java
 
         tasks = []
