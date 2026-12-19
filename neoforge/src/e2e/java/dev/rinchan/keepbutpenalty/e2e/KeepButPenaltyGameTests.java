@@ -117,7 +117,6 @@ public final class KeepButPenaltyGameTests {
         ConnectedPlayer conn = spawnRealPlayer(level, "E2EFullLoop");
         ServerPlayer active = conn.player();
         try {
-            // Equip items: undamaged helmet, near-broken chestplate (3 left), undamaged sword, undamaged shield
             ItemStack helmet = new ItemStack(Items.DIAMOND_HELMET); // maxDamage = 363 -> -10% = 36
             ItemStack chest = new ItemStack(Items.DIAMOND_CHESTPLATE); // maxDamage = 528 -> 525 + 53 -> clamp 527 (1 left)
             chest.setDamageValue(chest.getMaxDamage() - 3);
@@ -139,11 +138,9 @@ public final class KeepButPenaltyGameTests {
             active.getFoodData().setFoodLevel(2);
             active.getFoodData().setSaturation(1.5f);
 
-            // Real death via vanilla damage pipeline -> ServerPlayer.die()
             active.hurt(level.damageSources().genericKill(), 1000.0f);
             assertTrue(helper, active.isDeadOrDying(), "Player must be dead after lethal damage");
 
-            // Real respawn via PlayerList.respawn()
             ServerPlayer respawned = level.getServer().getPlayerList()
                     .respawn(active, false, Entity.RemovalReason.KILLED);
             active = respawned;
@@ -221,60 +218,37 @@ public final class KeepButPenaltyGameTests {
     }
 
     @GameTest(template = EMPTY_TEMPLATE, templateNamespace = KeepButPenaltyE2EMod.MOD_ID)
-    public static void progressiveConsecutiveDeathDebuffs(GameTestHelper helper) {
+    public static void respawnWeaknessDebuffAppliesWhenConfigured(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false, level.getServer());
         writeAndReloadConfig("""
                 [death]
                 keepInventory = true
-                enableExperiencePenalty = true
-                experienceKeepRatio = 0.75
-                preserveHungerOnDeath = true
-                minRespawnFoodLevel = 6
                 skipOnPvp = false
-                respawnDebuffs = ["minecraft:weakness,60,1", "minecraft:mining_fatigue,60,1", "minecraft:slowness,60,1"]
-                respawnDebuffDurationsSecondsByDeath = [0, 30, 60]
-                respawnDebuffStreakResetSeconds = 600
+                experienceKeepRatio = 1.0
+                minRespawnFoodLevel = 20
+                respawnDebuffSeconds = 30
                 showRespawnSummary = true
 
                 [durability]
-                enableDurabilityPenalty = true
-                penaltyMode = "PERCENT_MAX"
-                durabilityPercent = 0.1
-                durabilityFlat = 80
+                durabilityPercent = 0.0
                 allowBreak = false
+                damageEquipped = true
+                damageAccessories = true
+                damageHotbar = false
+                damageInventory = false
                 """);
 
         ConnectedPlayer conn = spawnRealPlayer(level, "E2EDebuffs");
         ServerPlayer active = conn.player();
         try {
-            // Death 1 -> schedule[0] = 0s -> no debuffs
             active.hurt(level.damageSources().genericKill(), 1000.0f);
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
-            assertTrue(helper, !active.hasEffect(MobEffects.WEAKNESS), "Death 1 must not apply Weakness");
-            assertTrue(helper, !active.hasEffect(MobEffects.DIG_SLOWDOWN), "Death 1 must not apply Mining Fatigue");
-            assertTrue(helper, !active.hasEffect(MobEffects.MOVEMENT_SLOWDOWN), "Death 1 must not apply Slowness");
-
-            // Death 2 -> schedule[1] = 30s (600 ticks) -> all 3 debuffs applied
-            active.hurt(level.damageSources().genericKill(), 1000.0f);
-            active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
-            MobEffectInstance w2 = active.getEffect(MobEffects.WEAKNESS);
-            MobEffectInstance f2 = active.getEffect(MobEffects.DIG_SLOWDOWN);
-            MobEffectInstance s2 = active.getEffect(MobEffects.MOVEMENT_SLOWDOWN);
-            assertTrue(helper, w2 != null && w2.getDuration() == 600, "Death 2 Weakness must be 600 ticks");
-            assertTrue(helper, f2 != null && f2.getDuration() == 600, "Death 2 Mining Fatigue must be 600 ticks");
-            assertTrue(helper, s2 != null && s2.getDuration() == 600, "Death 2 Slowness must be 600 ticks");
-
-            // Death 3 -> schedule[2] = 60s (1200 ticks) -> progressive escalation
-            active.hurt(level.damageSources().genericKill(), 1000.0f);
-            active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
-            MobEffectInstance w3 = active.getEffect(MobEffects.WEAKNESS);
-            MobEffectInstance f3 = active.getEffect(MobEffects.DIG_SLOWDOWN);
-            MobEffectInstance s3 = active.getEffect(MobEffects.MOVEMENT_SLOWDOWN);
-            assertTrue(helper, w3 != null && w3.getDuration() == 1200, "Death 3 Weakness must be 1200 ticks");
-            assertTrue(helper, f3 != null && f3.getDuration() == 1200, "Death 3 Mining Fatigue must be 1200 ticks");
-            assertTrue(helper, s3 != null && s3.getDuration() == 1200, "Death 3 Slowness must be 1200 ticks");
-
+            MobEffectInstance weakness = active.getEffect(MobEffects.WEAKNESS);
+            assertTrue(helper, weakness != null && weakness.getDuration() == 600 && weakness.getAmplifier() == 0,
+                    "Configured respawnDebuffSeconds=30 must apply Weakness I for 600 ticks");
+            assertEq(helper, 20, active.getFoodData().getFoodLevel(),
+                    "minRespawnFoodLevel=20 must restore vanilla full hunger");
             helper.succeed();
         } finally {
             cleanupPlayer(level, active, conn.channel());
@@ -298,12 +272,10 @@ public final class KeepButPenaltyGameTests {
             active.totalExperience = 1395;
             active.getFoodData().setFoodLevel(10);
 
-            // Expire vanilla 60-tick post-login spawn invulnerability so non-bypass damage lands cleanly
             for (int t = 0; t < 65; t++) {
                 active.tick();
             }
 
-            // Lethal damage that does NOT bypass invulnerability -> Totem of Undying activates!
             boolean damaged = active.hurt(level.damageSources().magic(), 1000.0f);
             assertTrue(helper, damaged, "Lethal magic damage must register on player to trigger Totem");
 
@@ -346,7 +318,6 @@ public final class KeepButPenaltyGameTests {
             active.totalExperience = 1395;
             active.getFoodData().setFoodLevel(10);
 
-            // Direct ServerPlayer.die() -> NeoForge LivingDeathEvent cancels it before TAIL!
             active.die(level.damageSources().genericKill());
 
             assertEq(helper, 0, active.getItemBySlot(EquipmentSlot.HEAD).getDamageValue(),
@@ -379,7 +350,6 @@ public final class KeepButPenaltyGameTests {
             ItemStack offHandShield = new ItemStack(Items.SHIELD);
             ItemStack hotbarPick = new ItemStack(Items.DIAMOND_PICKAXE);
             ItemStack bagAxe = new ItemStack(Items.DIAMOND_AXE);
-            ItemStack excludedShovel = new ItemStack(Items.DIAMOND_SHOVEL);
             ItemStack food = new ItemStack(Items.COOKED_BEEF, 16);
 
             active.setItemSlot(EquipmentSlot.HEAD, helmet);
@@ -388,7 +358,6 @@ public final class KeepButPenaltyGameTests {
             active.getInventory().setItem(0, mainHandSword);
             active.getInventory().setItem(3, hotbarPick);
             active.getInventory().setItem(12, bagAxe);
-            active.getInventory().setItem(13, excludedShovel);
             active.getInventory().setItem(14, food);
 
             int sword10 = (int) Math.round(mainHandSword.getMaxDamage() * 0.10D);
@@ -397,24 +366,19 @@ public final class KeepButPenaltyGameTests {
             int pick10 = (int) Math.round(hotbarPick.getMaxDamage() * 0.10D);
             int axe10 = (int) Math.round(bagAxe.getMaxDamage() * 0.10D);
 
-            // 1. Default: damageMainHand=true, damageHotbar=false, damageInventory=false
-            //    Only armor, active main-hand, and off-hand take damage.
+            // 1. Default: damageEquipped=true, damageHotbar=false, damageInventory=false
             writeAndReloadConfig("""
                     [death]
                     keepInventory = true
-                    enableExperiencePenalty = false
+                    experienceKeepRatio = 1.0
 
                     [durability]
-                    enableDurabilityPenalty = true
-                    penaltyMode = "PERCENT_MAX"
                     durabilityPercent = 0.1
                     allowBreak = false
-                    damageArmor = true
-                    damageMainHand = true
-                    damageOffHand = true
+                    damageEquipped = true
+                    damageAccessories = true
                     damageHotbar = false
                     damageInventory = false
-                    excludedItems = ["#keep_but_penalty:excluded", "minecraft:diamond_shovel"]
                     """);
 
             active.hurt(level.damageSources().genericKill(), 1000.0f);
@@ -431,23 +395,19 @@ public final class KeepButPenaltyGameTests {
             assertEq(helper, 0, active.getInventory().getItem(12).getDamageValue(),
                     "Default config must NOT penalize main inventory item");
 
-            // 2. Hotbar-only with damageMainHand=true: slot 0 penalized once (no double-damage), slot 3 penalized, slot 12 untouched
+            // 2. Equipped + Hotbar: slot 0 penalized ONCE (dedup), slot 3 penalized, slot 12 untouched
             writeAndReloadConfig("""
                     [death]
                     keepInventory = true
-                    enableExperiencePenalty = false
+                    experienceKeepRatio = 1.0
 
                     [durability]
-                    enableDurabilityPenalty = true
-                    penaltyMode = "PERCENT_MAX"
                     durabilityPercent = 0.1
                     allowBreak = false
-                    damageArmor = false
-                    damageMainHand = true
-                    damageOffHand = false
+                    damageEquipped = true
+                    damageAccessories = false
                     damageHotbar = true
                     damageInventory = false
-                    excludedItems = ["#keep_but_penalty:excluded", "minecraft:diamond_shovel"]
                     """);
 
             active.getInventory().selected = 0;
@@ -455,93 +415,81 @@ public final class KeepButPenaltyGameTests {
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
 
             assertEq(helper, sword10 * 2, active.getInventory().getItem(0).getDamageValue(),
-                    "Active main-hand sword must be damaged exactly once when damageMainHand=true & damageHotbar=true");
+                    "Active main-hand sword must be damaged exactly once when damageEquipped=true & damageHotbar=true");
             assertEq(helper, pick10, active.getInventory().getItem(3).getDamageValue(),
                     "Non-held hotbar pickaxe must be penalized when damageHotbar=true");
             assertEq(helper, 0, active.getInventory().getItem(12).getDamageValue(),
-                    "Main inventory axe must NOT be penalized when damageHotbar=true & damageInventory=false");
+                    "Main inventory axe must NOT be penalized when damageInventory=false");
 
-            // 3. Hotbar-only with damageMainHand=false: all hotbar slots (0..8 including selected) penalized once
+            // 3. Hotbar-only (damageEquipped=false, damageHotbar=true): all hotbar slots penalized, armor untouched
             writeAndReloadConfig("""
                     [death]
                     keepInventory = true
-                    enableExperiencePenalty = false
+                    experienceKeepRatio = 1.0
 
                     [durability]
-                    enableDurabilityPenalty = true
-                    penaltyMode = "PERCENT_MAX"
                     durabilityPercent = 0.1
                     allowBreak = false
-                    damageArmor = false
-                    damageMainHand = false
-                    damageOffHand = false
+                    damageEquipped = false
+                    damageAccessories = false
                     damageHotbar = true
                     damageInventory = false
-                    excludedItems = ["#keep_but_penalty:excluded", "minecraft:diamond_shovel"]
                     """);
 
             active.getInventory().selected = 0;
             active.hurt(level.damageSources().genericKill(), 1000.0f);
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
 
+            assertEq(helper, helmet10 * 2, active.getItemBySlot(EquipmentSlot.HEAD).getDamageValue(),
+                    "Armor must NOT be penalized when damageEquipped=false");
             assertEq(helper, sword10 * 3, active.getInventory().getItem(0).getDamageValue(),
-                    "Selected hotbar slot must still be penalized once when damageMainHand=false & damageHotbar=true");
+                    "Selected hotbar slot must be penalized when damageHotbar=true");
             assertEq(helper, pick10 * 2, active.getInventory().getItem(3).getDamageValue(),
-                    "Unselected hotbar slot must be penalized when damageMainHand=false & damageHotbar=true");
+                    "Unselected hotbar slot must be penalized when damageHotbar=true");
             assertEq(helper, 0, active.getInventory().getItem(12).getDamageValue(),
                     "Main inventory axe must remain untouched when damageInventory=false");
 
-            // 4. Inventory-only (damageHotbar=false, damageInventory=true): slots 9..35 penalized, unselected hotbar 0..8 untouched
+            // 4. Inventory-only (damageEquipped=false, damageHotbar=false, damageInventory=true)
             writeAndReloadConfig("""
                     [death]
                     keepInventory = true
-                    enableExperiencePenalty = false
+                    experienceKeepRatio = 1.0
 
                     [durability]
-                    enableDurabilityPenalty = true
-                    penaltyMode = "PERCENT_MAX"
                     durabilityPercent = 0.1
                     allowBreak = false
-                    damageArmor = false
-                    damageMainHand = true
-                    damageOffHand = false
+                    damageEquipped = false
+                    damageAccessories = false
                     damageHotbar = false
                     damageInventory = true
-                    excludedItems = ["#keep_but_penalty:excluded", "minecraft:diamond_shovel"]
                     """);
 
-            active.getInventory().selected = 1; // empty hand
+            active.getInventory().selected = 1;
             active.hurt(level.damageSources().genericKill(), 1000.0f);
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
 
             assertEq(helper, sword10 * 3, active.getInventory().getItem(0).getDamageValue(),
-                    "Unheld hotbar slot 0 must NOT be penalized when damageHotbar=false & damageInventory=true");
+                    "Hotbar slot 0 must NOT be penalized when damageHotbar=false & damageEquipped=false");
             assertEq(helper, pick10 * 2, active.getInventory().getItem(3).getDamageValue(),
-                    "Unheld hotbar slot 3 must NOT be penalized when damageHotbar=false & damageInventory=true");
+                    "Hotbar slot 3 must NOT be penalized when damageHotbar=false");
             assertEq(helper, axe10, active.getInventory().getItem(12).getDamageValue(),
                     "Main inventory axe (slot 12) must be penalized when damageInventory=true");
-            assertEq(helper, 0, active.getInventory().getItem(13).getDamageValue(),
-                    "Excluded main inventory item must remain untouched");
             assertEq(helper, 16, active.getInventory().getItem(14).getCount(),
                     "Non-damageable food stack must remain untouched");
 
-            // 5. Both enabled (damageHotbar=true, damageInventory=true): hotbar + main inventory penalized once each, no double-damage on active hand
+            // 5. All enabled (damageEquipped=true, damageHotbar=true, damageInventory=true)
             writeAndReloadConfig("""
                     [death]
                     keepInventory = true
-                    enableExperiencePenalty = false
+                    experienceKeepRatio = 1.0
 
                     [durability]
-                    enableDurabilityPenalty = true
-                    penaltyMode = "PERCENT_MAX"
                     durabilityPercent = 0.1
                     allowBreak = false
-                    damageArmor = false
-                    damageMainHand = true
-                    damageOffHand = false
+                    damageEquipped = true
+                    damageAccessories = true
                     damageHotbar = true
                     damageInventory = true
-                    excludedItems = ["#keep_but_penalty:excluded", "minecraft:diamond_shovel"]
                     """);
 
             active.getInventory().selected = 0;
@@ -549,13 +497,11 @@ public final class KeepButPenaltyGameTests {
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
 
             assertEq(helper, sword10 * 4, active.getInventory().getItem(0).getDamageValue(),
-                    "Active main-hand sword must be penalized once when both damageHotbar and damageInventory are true");
+                    "Active main-hand sword must be penalized once when all toggles are true");
             assertEq(helper, pick10 * 3, active.getInventory().getItem(3).getDamageValue(),
-                    "Hotbar pickaxe must be penalized when both damageHotbar and damageInventory are true");
+                    "Hotbar pickaxe must be penalized when damageHotbar=true");
             assertEq(helper, axe10 * 2, active.getInventory().getItem(12).getDamageValue(),
-                    "Main inventory axe must be penalized when both damageHotbar and damageInventory are true");
-            assertEq(helper, 0, active.getInventory().getItem(13).getDamageValue(),
-                    "Excluded item must remain untouched when both are true");
+                    "Main inventory axe must be penalized when damageInventory=true");
             helper.succeed();
         } finally {
             cleanupPlayer(level, active, conn.channel());

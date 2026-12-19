@@ -3,7 +3,6 @@ package dev.rinchan.keepbutpenalty.config;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -11,85 +10,118 @@ import static org.junit.jupiter.api.Assertions.*;
 
 class KeepButPenaltyConfigTest {
     @Test
-    void defaultsMatchV2DesignSpec() {
+    void defaultsMatchV210DesignSpec() {
         KeepButPenaltyConfig cfg = KeepButPenaltyConfig.defaults();
         assertTrue(cfg.keepInventory());
-        assertTrue(cfg.enableExperiencePenalty());
-        assertEquals(0.75D, cfg.experienceKeepRatio(), 1e-6);
-        assertTrue(cfg.preserveHungerOnDeath());
-        assertEquals(6, cfg.minRespawnFoodLevel());
         assertFalse(cfg.skipOnPvp());
+        assertEquals(0.75D, cfg.experienceKeepRatio(), 1e-6);
+        assertEquals(6, cfg.minRespawnFoodLevel());
+        assertEquals(0, cfg.respawnDebuffSeconds());
         assertTrue(cfg.showRespawnSummary());
 
-        assertTrue(cfg.enableDurabilityPenalty());
-        assertEquals(DurabilityPenaltyMode.PERCENT_MAX, cfg.penaltyMode());
         assertEquals(0.10D, cfg.durabilityPercent(), 1e-6);
-        assertEquals(80, cfg.durabilityFlat());
         assertFalse(cfg.allowBreak());
-        assertTrue(cfg.damageArmor());
-        assertTrue(cfg.damageMainHand());
-        assertTrue(cfg.damageOffHand());
+        assertTrue(cfg.damageEquipped());
+        assertTrue(cfg.damageAccessories());
         assertFalse(cfg.damageHotbar());
         assertFalse(cfg.damageInventory());
-        assertTrue(cfg.damageCurios());
-        assertTrue(cfg.damageTrinkets());
-        assertTrue(cfg.damageAccessories());
-        assertTrue(cfg.excludedItems().contains("#keep_but_penalty:excluded"));
-        assertTrue(cfg.excludedItems().contains("#tconstruct:modifiable"));
-        assertTrue(cfg.excludedItems().contains("#tetra:modular_items"));
-        assertTrue(cfg.excludedItems().contains("#slashblade:swords"));
     }
 
     @Test
-    void tomlRoundTripPreservesAllFields() {
+    void tomlRoundTripPreservesAllTwelveFields() {
         KeepButPenaltyConfig original = new KeepButPenaltyConfig(
-                true, true, 0.60D, true, 8, true,
-                List.of("minecraft:weakness,45,2"),
-                List.of(0, 10, 20),
-                900,
-                false,
-                true,
-                DurabilityPenaltyMode.FLAT,
-                0.15D,
-                120,
-                false,
-                true, false, true, true, false, false, true, false,
-                List.of("#keep_but_penalty:excluded", "minecraft:netherite_sword")
+                true, true, 0.60D, 8, 45, false,
+                0.15D, true, false, false, true, true
         );
-        KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(original.toToml(), false);
+        String toml = original.toToml();
+        KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(toml, false);
+
         assertEquals(original.keepInventory(), parsed.keepInventory());
+        assertEquals(original.skipOnPvp(), parsed.skipOnPvp());
         assertEquals(original.experienceKeepRatio(), parsed.experienceKeepRatio(), 1e-4);
         assertEquals(original.minRespawnFoodLevel(), parsed.minRespawnFoodLevel());
-        assertEquals(original.skipOnPvp(), parsed.skipOnPvp());
-        assertEquals(original.respawnDebuffs(), parsed.respawnDebuffs());
-        assertEquals(original.respawnDebuffDurationsSecondsByDeath(), parsed.respawnDebuffDurationsSecondsByDeath());
-        assertEquals(original.respawnDebuffStreakResetSeconds(), parsed.respawnDebuffStreakResetSeconds());
+        assertEquals(original.respawnDebuffSeconds(), parsed.respawnDebuffSeconds());
         assertEquals(original.showRespawnSummary(), parsed.showRespawnSummary());
-        assertEquals(original.penaltyMode(), parsed.penaltyMode());
-        assertEquals(original.durabilityFlat(), parsed.durabilityFlat());
+        assertEquals(original.durabilityPercent(), parsed.durabilityPercent(), 1e-4);
         assertEquals(original.allowBreak(), parsed.allowBreak());
-        assertEquals(original.damageMainHand(), parsed.damageMainHand());
+        assertEquals(original.damageEquipped(), parsed.damageEquipped());
+        assertEquals(original.damageAccessories(), parsed.damageAccessories());
         assertEquals(original.damageHotbar(), parsed.damageHotbar());
         assertEquals(original.damageInventory(), parsed.damageInventory());
-        assertEquals(original.excludedItems(), parsed.excludedItems());
+
+        // Verify no legacy keys appear in emitted TOML
+        assertFalse(toml.contains("enableExperiencePenalty"));
+        assertFalse(toml.contains("enableDurabilityPenalty"));
+        assertFalse(toml.contains("preserveHungerOnDeath"));
+        assertFalse(toml.contains("penaltyMode"));
+        assertFalse(toml.contains("durabilityFlat"));
+        assertFalse(toml.contains("damageCurios"));
+        assertFalse(toml.contains("damageTrinkets"));
+        assertFalse(toml.contains("damageArmor"));
+        assertFalse(toml.contains("excludedItems"));
     }
 
     @Test
-    void existingTomlWithoutDamageHotbarOrInventoryDefaultsToFalse() {
-        String existing = """
+    void migratesV20xTomlAndRewritesCleanSchema(@TempDir Path tempDir) throws Exception {
+        String v20x = """
+                [death]
+                keepInventory = true
+                enableExperiencePenalty = false
+                experienceKeepRatio = 0.50
+                preserveHungerOnDeath = false
+                minRespawnFoodLevel = 6
+                skipOnPvp = true
+                respawnDebuffs = ["minecraft:weakness,45,1", "minecraft:slowness,45,1"]
+                respawnDebuffDurationsSecondsByDeath = [0, 30, 60]
+                respawnDebuffStreakResetSeconds = 600
+                showRespawnSummary = false
+
                 [durability]
                 enableDurabilityPenalty = true
-                damageArmor = true
-                damageMainHand = true
-                damageOffHand = true
+                penaltyMode = "FLAT"
+                durabilityPercent = 0.10
+                durabilityFlat = 160
+                allowBreak = true
+                damageArmor = false
+                damageMainHand = false
+                damageOffHand = false
+                damageHotbar = true
+                damageInventory = true
+                damageCurios = false
+                damageTrinkets = false
+                damageAccessories = false
+                excludedItems = ["#keep_but_penalty:excluded"]
                 """;
-        KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(existing, false);
-        assertFalse(parsed.damageHotbar());
-        assertFalse(parsed.damageInventory());
+        Path primary = tempDir.resolve(KeepButPenaltyConfig.FILE_NAME);
+        Files.writeString(primary, v20x, StandardCharsets.UTF_8);
+
+        KeepButPenaltyConfig migrated = KeepButPenaltyConfig.load(tempDir);
+
+        assertTrue(migrated.keepInventory());
+        assertTrue(migrated.skipOnPvp());
+        assertEquals(1.0D, migrated.experienceKeepRatio(), 1e-6);
+        assertEquals(20, migrated.minRespawnFoodLevel());
+        assertEquals(30, migrated.respawnDebuffSeconds());
+        assertFalse(migrated.showRespawnSummary());
+
+        assertEquals(0.20D, migrated.durabilityPercent(), 1e-6);
+        assertTrue(migrated.allowBreak());
+        assertFalse(migrated.damageEquipped());
+        assertFalse(migrated.damageAccessories());
+        assertTrue(migrated.damageHotbar());
+        assertTrue(migrated.damageInventory());
+
+        // File must be rewritten without legacy keys
+        String rewritten = Files.readString(primary, StandardCharsets.UTF_8);
+        assertFalse(rewritten.contains("enableExperiencePenalty"));
+        assertFalse(rewritten.contains("penaltyMode"));
+        assertFalse(rewritten.contains("damageCurios"));
+        assertTrue(rewritten.contains("damageEquipped = false"));
+        assertTrue(rewritten.contains("respawnDebuffSeconds = 30"));
     }
 
     @Test
-    void migratesLegacyCommonTomlWithActiveDurabilityAsFlat(@TempDir Path tempDir) throws Exception {
+    void migratesLegacyCommonTomlWithActiveFlatDurability(@TempDir Path tempDir) throws Exception {
         String legacy = """
                 [death]
                 keepInventory = true
@@ -102,7 +134,7 @@ class KeepButPenaltyConfigTest {
                 [durability]
                 enableDurabilityPenalty = true
                 durabilityLoss = 125
-                allowZeroDurability = false
+                allowZeroDurability = true
                 damageArmor = true
                 damageMainHand = false
                 damageOffHand = true
@@ -113,47 +145,50 @@ class KeepButPenaltyConfigTest {
 
         KeepButPenaltyConfig migrated = KeepButPenaltyConfig.load(tempDir);
         assertTrue(Files.isRegularFile(tempDir.resolve(KeepButPenaltyConfig.FILE_NAME)));
-        assertTrue(migrated.enableExperiencePenalty());
         assertEquals(0.5D, migrated.experienceKeepRatio(), 1e-6);
-        assertEquals(List.of("minecraft:slowness,30,1"), migrated.respawnDebuffs());
-        assertEquals(List.of(0, 15, 30), migrated.respawnDebuffDurationsSecondsByDeath());
-        assertEquals(300, migrated.respawnDebuffStreakResetSeconds());
-
-        assertTrue(migrated.enableDurabilityPenalty());
-        assertEquals(DurabilityPenaltyMode.FLAT, migrated.penaltyMode());
-        assertEquals(125, migrated.durabilityFlat());
-        assertFalse(migrated.allowBreak());
-        assertFalse(migrated.damageMainHand());
-        assertFalse(migrated.damageCurios());
-        assertTrue(migrated.preserveHungerOnDeath());
+        assertEquals(15, migrated.respawnDebuffSeconds());
         assertEquals(6, migrated.minRespawnFoodLevel());
+
+        assertEquals(0.16D, migrated.durabilityPercent(), 1e-6);
+        assertTrue(migrated.allowBreak());
+        assertTrue(migrated.damageEquipped());
+        assertTrue(migrated.damageAccessories());
+        assertFalse(migrated.damageHotbar());
+        assertFalse(migrated.damageInventory());
     }
 
     @Test
-    void migratesLegacyCommonTomlWithDisabledDurabilityAsPercentMax(@TempDir Path tempDir) throws Exception {
+    void migratesLegacyDisabledDurabilityToZeroPercent(@TempDir Path tempDir) throws Exception {
         String legacy = """
                 [durability]
                 enableDurabilityPenalty = false
                 durabilityLoss = 80
+                damageCurios = false
                 """;
         Files.writeString(tempDir.resolve(KeepButPenaltyConfig.LEGACY_FILE_NAME), legacy, StandardCharsets.UTF_8);
 
         KeepButPenaltyConfig migrated = KeepButPenaltyConfig.load(tempDir);
-        assertFalse(migrated.enableDurabilityPenalty());
-        assertEquals(DurabilityPenaltyMode.PERCENT_MAX, migrated.penaltyMode());
-        assertEquals(80, migrated.durabilityFlat());
+        assertEquals(0.0D, migrated.durabilityPercent(), 1e-6);
+        assertFalse(migrated.damageAccessories());
     }
 
     @Test
-    void exclusionMatcherSupportsItemIdsAndTags() {
-        ExclusionMatcher matcher = ExclusionMatcher.compile(List.of(
-                "#keep_but_penalty:excluded",
-                "minecraft:diamond_sword",
-                "INVALID::ID"
-        ));
-        assertTrue(matcher.matches("minecraft:diamond_sword", tag -> false));
-        assertTrue(matcher.matches("minecraft:iron_sword", tag -> "keep_but_penalty:excluded".equals(tag)));
-        assertFalse(matcher.matches("minecraft:iron_sword", tag -> false));
-        assertEquals(2, matcher.normalizedEntries().size());
+    void migratesFlatPointsToBoundedPercent() {
+        assertEquals(0.0D, KeepButPenaltyConfig.migrateFlatToPercent(0), 1e-6);
+        assertEquals(0.0D, KeepButPenaltyConfig.migrateFlatToPercent(-10), 1e-6);
+        assertEquals(0.01D, KeepButPenaltyConfig.migrateFlatToPercent(1), 1e-6);
+        assertEquals(0.10D, KeepButPenaltyConfig.migrateFlatToPercent(80), 1e-6);
+        assertEquals(0.16D, KeepButPenaltyConfig.migrateFlatToPercent(125), 1e-6);
+        assertEquals(1.0D, KeepButPenaltyConfig.migrateFlatToPercent(5000), 1e-6);
+    }
+
+    @Test
+    void migratesDirectDebuffDurationWhenNoSchedulePresent() {
+        String oldCfg = """
+                [death]
+                respawnDebuffs = ["minecraft:weakness,75,2"]
+                """;
+        KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(oldCfg, false);
+        assertEquals(75, parsed.respawnDebuffSeconds());
     }
 }

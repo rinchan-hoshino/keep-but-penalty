@@ -1,13 +1,10 @@
 package dev.rinchan.keepbutpenalty;
 
 import dev.rinchan.keepbutpenalty.compat.AccessoryCompat;
-import dev.rinchan.keepbutpenalty.config.DurabilityPenaltyMode;
 import dev.rinchan.keepbutpenalty.config.KeepButPenaltyConfig;
-import dev.rinchan.keepbutpenalty.policy.DeathStreakPolicy;
 import dev.rinchan.keepbutpenalty.policy.DurabilityPenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.ExperiencePenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.HungerPenaltyPolicy;
-import dev.rinchan.keepbutpenalty.policy.RespawnDebuffSpec;
 import dev.rinchan.keepbutpenalty.state.PendingRespawnState;
 import dev.rinchan.keepbutpenalty.state.PlayerPenaltyAccess;
 import java.nio.file.Path;
@@ -16,7 +13,6 @@ import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import net.minecraft.ChatFormatting;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.MutableComponent;
@@ -29,7 +25,7 @@ import net.minecraft.world.item.Items;
 
 public final class KeepButPenalty {
     public static final String MOD_ID = "keep_but_penalty";
-    private static final Set<String> UNKNOWN_DEBUFFS = ConcurrentHashMap.newKeySet();
+    private static final String RESPAWN_DEBUFF_EFFECT_ID = "minecraft:weakness";
 
     private KeepButPenalty() {}
 
@@ -46,23 +42,15 @@ public final class KeepButPenalty {
             return;
         }
 
-        // 1. Record consecutive death streak
-        long resetTicks = config.respawnDebuffStreakResetSeconds() * 20L;
-        access.keepButPenalty$setDeathStreak(DeathStreakPolicy.advance(
-                access.keepButPenalty$getDeathStreak(),
-                player.level().getGameTime(),
-                resetTicks
-        ));
-
-        // 2. Snapshot pre-death hunger before respawn resets it
-        boolean captureHunger = config.preserveHungerOnDeath();
+        // 1. Snapshot pre-death hunger before respawn resets it
+        boolean captureHunger = config.minRespawnFoodLevel() < HungerPenaltyPolicy.MAX_FOOD_LEVEL;
         int beforeFood = captureHunger ? player.getFoodData().getFoodLevel() : HungerPenaltyPolicy.MAX_FOOD_LEVEL;
         float beforeSat = captureHunger ? player.getFoodData().getSaturationLevel() : 5.0f;
 
-        // 3. Apply experience penalty directly via exact math (never calls giveExperiencePoints)
+        // 2. Apply experience penalty directly via exact math (never calls giveExperiencePoints)
         int xpLost = 0;
         int xpLostPercent = 0;
-        if (config.enableExperiencePenalty()) {
+        if (config.experienceKeepRatio() < 1.0D) {
             ExperiencePenaltyPolicy.Result xpResult = ExperiencePenaltyPolicy.applyRetention(
                     player.experienceLevel,
                     player.experienceProgress,
@@ -75,20 +63,16 @@ public final class KeepButPenalty {
             xpLostPercent = (int) Math.round((1.0D - config.experienceKeepRatio()) * 100.0D);
         }
 
-        // 4. Apply durability penalty with IdentityHashMap deduplication
+        // 3. Apply durability penalty with IdentityHashMap deduplication
         int[] durabilityCounts = new int[2]; // [damaged, broken]
-        if (config.enableDurabilityPenalty()) {
+        if (config.durabilityPercent() > 0.0D) {
             Set<ItemStack> seen = Collections.newSetFromMap(new IdentityHashMap<>());
-            if (config.damageArmor()) {
+            if (config.damageEquipped()) {
                 damageStack(player, player.getItemBySlot(EquipmentSlot.HEAD), EquipmentSlot.HEAD, seen, config, durabilityCounts);
                 damageStack(player, player.getItemBySlot(EquipmentSlot.CHEST), EquipmentSlot.CHEST, seen, config, durabilityCounts);
                 damageStack(player, player.getItemBySlot(EquipmentSlot.LEGS), EquipmentSlot.LEGS, seen, config, durabilityCounts);
                 damageStack(player, player.getItemBySlot(EquipmentSlot.FEET), EquipmentSlot.FEET, seen, config, durabilityCounts);
-            }
-            if (config.damageMainHand()) {
                 damageStack(player, player.getMainHandItem(), EquipmentSlot.MAINHAND, seen, config, durabilityCounts);
-            }
-            if (config.damageOffHand()) {
                 damageStack(player, player.getOffhandItem(), EquipmentSlot.OFFHAND, seen, config, durabilityCounts);
             }
             if (config.damageHotbar()) {
@@ -99,23 +83,15 @@ public final class KeepButPenalty {
                 VersionBridge.forEachMainInventoryItem(player, stack ->
                         damageStack(player, stack, null, seen, config, durabilityCounts));
             }
-            if (config.damageCurios()) {
-                AccessoryCompat.forEachCuriosStack(player, stack ->
-                        damageStack(player, stack, null, seen, config, durabilityCounts));
-            }
-            if (config.damageTrinkets()) {
-                AccessoryCompat.forEachTrinketsStack(player, stack ->
-                        damageStack(player, stack, null, seen, config, durabilityCounts));
-            }
             if (config.damageAccessories()) {
-                AccessoryCompat.forEachAccessoriesStack(player, stack ->
+                AccessoryCompat.forEachAccessoryStack(player, stack ->
                         damageStack(player, stack, null, seen, config, durabilityCounts));
             }
         }
 
         access.keepButPenalty$setPendingRespawn(new PendingRespawnState(
                 true,
-                !config.respawnDebuffs().isEmpty(),
+                config.respawnDebuffSeconds(),
                 captureHunger,
                 beforeFood,
                 beforeSat,
@@ -123,9 +99,7 @@ public final class KeepButPenalty {
                 xpLostPercent,
                 durabilityCounts[0],
                 durabilityCounts[1],
-                config.penaltyMode(),
-                (int) Math.round(config.durabilityPercent() * 100.0D),
-                config.durabilityFlat()
+                (int) Math.round(config.durabilityPercent() * 100.0D)
         ));
     }
 
@@ -143,7 +117,7 @@ public final class KeepButPenalty {
         // 1. Preserve below-full hunger with anti-starvation floor
         boolean hungerApplied = false;
         int restoredFood = HungerPenaltyPolicy.MAX_FOOD_LEVEL;
-        if (pending.hasHungerSnapshot() && config.preserveHungerOnDeath()) {
+        if (pending.hasHungerSnapshot() && config.minRespawnFoodLevel() < HungerPenaltyPolicy.MAX_FOOD_LEVEL) {
             HungerPenaltyPolicy.Result hunger = HungerPenaltyPolicy.computeRespawnHunger(
                     pending.beforeFoodLevel(),
                     pending.beforeSaturationLevel(),
@@ -157,44 +131,18 @@ public final class KeepButPenalty {
             }
         }
 
-        // 2. Apply progressive respawn debuffs
-        int debuffsApplied = 0;
-        if (pending.applyDebuffs() && !config.respawnDebuffs().isEmpty()) {
-            debuffsApplied = applyRespawnDebuffs(player, config);
+        // 2. Apply optional respawn Weakness debuff
+        int debuffSecondsApplied = 0;
+        if (pending.debuffSeconds() > 0) {
+            if (VersionBridge.addMobEffect(player, RESPAWN_DEBUFF_EFFECT_ID, pending.debuffSeconds() * 20, 0)) {
+                debuffSecondsApplied = pending.debuffSeconds();
+            }
         }
 
         // 3. Show concise Actionbar summary if enabled and any penalty actually occurred
         if (config.showRespawnSummary()) {
-            sendRespawnSummary(player, pending, hungerApplied, restoredFood, debuffsApplied);
+            sendRespawnSummary(player, pending, hungerApplied, restoredFood, debuffSecondsApplied);
         }
-    }
-
-    private static int applyRespawnDebuffs(ServerPlayer player, KeepButPenaltyConfig config) {
-        DeathStreakPolicy.State streak = ((PlayerPenaltyAccess) player).keepButPenalty$getDeathStreak();
-        int scheduledSeconds = DeathStreakPolicy.durationSeconds(
-                config.respawnDebuffDurationsSecondsByDeath(),
-                streak.deaths()
-        );
-        if (scheduledSeconds == 0) {
-            return 0;
-        }
-        int applied = 0;
-        for (String value : config.respawnDebuffs()) {
-            RespawnDebuffSpec spec;
-            try {
-                spec = RespawnDebuffSpec.parse(value);
-            } catch (IllegalArgumentException ignored) {
-                continue;
-            }
-            int durationTicks = scheduledSeconds < 0 ? spec.durationTicks() : scheduledSeconds * 20;
-            if (VersionBridge.addMobEffect(player, spec.effectId(), durationTicks, spec.amplifier())) {
-                applied++;
-            } else if (UNKNOWN_DEBUFFS.add(spec.effectId())) {
-                System.getLogger(MOD_ID).log(System.Logger.Level.WARNING,
-                        "Unknown configured respawn debuff: " + spec.effectId());
-            }
-        }
-        return applied;
     }
 
     private static void damageStack(
@@ -208,7 +156,7 @@ public final class KeepButPenalty {
         if (stack == null || stack.isEmpty() || !seen.add(stack) || !stack.isDamageableItem()) {
             return;
         }
-        if (VersionBridge.isExcluded(stack, config.exclusionMatcher())) {
+        if (VersionBridge.isExcluded(stack)) {
             return;
         }
         int maxDamage = stack.getMaxDamage();
@@ -219,9 +167,7 @@ public final class KeepButPenalty {
         DurabilityPenaltyPolicy.Outcome outcome = DurabilityPenaltyPolicy.evaluate(
                 stack.getDamageValue(),
                 maxDamage,
-                config.penaltyMode(),
                 config.durabilityPercent(),
-                config.durabilityFlat(),
                 config.allowBreak(),
                 isElytra
         );
@@ -244,7 +190,7 @@ public final class KeepButPenalty {
             PendingRespawnState pending,
             boolean hungerApplied,
             int restoredFood,
-            int debuffsApplied
+            int debuffSecondsApplied
     ) {
         List<Component> parts = new ArrayList<>(4);
         if (pending.xpLost() > 0) {
@@ -255,17 +201,10 @@ public final class KeepButPenalty {
             ));
         }
         if (pending.itemsDamaged() > 0) {
-            if (pending.durabilityMode() == DurabilityPenaltyMode.PERCENT_MAX) {
-                parts.add(Component.translatable(
-                        "message.keep_but_penalty.summary.durability_percent",
-                        pending.durabilityPercentDisplay()
-                ));
-            } else {
-                parts.add(Component.translatable(
-                        "message.keep_but_penalty.summary.durability_flat",
-                        pending.durabilityFlatDisplay()
-                ));
-            }
+            parts.add(Component.translatable(
+                    "message.keep_but_penalty.summary.durability",
+                    pending.durabilityPercentDisplay()
+            ));
         }
         if (hungerApplied) {
             parts.add(Component.translatable(
@@ -273,10 +212,10 @@ public final class KeepButPenalty {
                     restoredFood
             ));
         }
-        if (debuffsApplied > 0) {
+        if (debuffSecondsApplied > 0) {
             parts.add(Component.translatable(
-                    "message.keep_but_penalty.summary.debuffs",
-                    debuffsApplied
+                    "message.keep_but_penalty.summary.debuff",
+                    debuffSecondsApplied
             ));
         }
         if (parts.isEmpty()) {

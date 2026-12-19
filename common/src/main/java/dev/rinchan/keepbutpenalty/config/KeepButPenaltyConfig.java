@@ -1,30 +1,51 @@
 package dev.rinchan.keepbutpenalty.config;
 
-import dev.rinchan.keepbutpenalty.policy.DeathStreakPolicy;
+import dev.rinchan.keepbutpenalty.KeepButPenalty;
 import dev.rinchan.keepbutpenalty.policy.DurabilityPenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.ExperiencePenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.HungerPenaltyPolicy;
-import dev.rinchan.keepbutpenalty.policy.RespawnDebuffSpec;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
- * Zero-dependency TOML configuration for Keep But Penalty 2.0.1.
- * Stored at config/keep_but_penalty.toml; automatically migrates legacy
- * config/keep_but_penalty-common.toml on first startup without data loss.
+ * Zero-dependency TOML configuration for Keep But Penalty 2.1.0.
+ * Stored at config/keep_but_penalty.toml with 1:1 parity with KeepButPenaltyConfigScreen;
+ * automatically migrates 2.0.x keys and legacy config/keep_but_penalty-common.toml on startup.
  */
 public final class KeepButPenaltyConfig {
+    private static final System.Logger LOGGER = System.getLogger(KeepButPenalty.MOD_ID);
+
     public static final String FILE_NAME = "keep_but_penalty.toml";
     public static final String LEGACY_FILE_NAME = "keep_but_penalty-common.toml";
+    public static final int MAX_DEBUFF_SECONDS = 300;
+    private static final double FLAT_MIGRATION_REFERENCE_DURABILITY = 800.0D;
 
-    public static final List<String> DEFAULT_EXCLUDED_ITEMS = List.of(
+    private static final Set<String> LEGACY_KEYS = Set.of(
+            "enableExperiencePenalty",
+            "preserveHungerOnDeath",
+            "respawnDebuffs",
+            "respawnDebuffDurationsSecondsByDeath",
+            "respawnDebuffStreakResetSeconds",
+            "enableDurabilityPenalty",
+            "penaltyMode",
+            "durabilityFlat",
+            "durabilityLoss",
+            "allowZeroDurability",
+            "damageArmor",
+            "damageMainHand",
+            "damageOffHand",
+            "damageCurios",
+            "damageTrinkets",
+            "excludedItems"
+    );
+
+    private static final Set<String> DEFAULT_LEGACY_EXCLUDED_ITEMS = Set.of(
             "#keep_but_penalty:excluded",
             "#tconstruct:modifiable",
             "#tetra:modular_items",
@@ -34,115 +55,65 @@ public final class KeepButPenaltyConfig {
     private static volatile KeepButPenaltyConfig current = defaults();
     private static volatile Path configPath;
 
-    // [death]
+    // [death] (6 options)
     private final boolean keepInventory;
-    private final boolean enableExperiencePenalty;
-    private final double experienceKeepRatio;
-    private final boolean preserveHungerOnDeath;
-    private final int minRespawnFoodLevel;
     private final boolean skipOnPvp;
-    private final List<String> respawnDebuffs;
-    private final List<Integer> respawnDebuffDurationsSecondsByDeath;
-    private final int respawnDebuffStreakResetSeconds;
+    private final double experienceKeepRatio;
+    private final int minRespawnFoodLevel;
+    private final int respawnDebuffSeconds;
     private final boolean showRespawnSummary;
 
-    // [durability]
-    private final boolean enableDurabilityPenalty;
-    private final DurabilityPenaltyMode penaltyMode;
+    // [durability] (6 options)
     private final double durabilityPercent;
-    private final int durabilityFlat;
     private final boolean allowBreak;
-    private final boolean damageArmor;
-    private final boolean damageMainHand;
-    private final boolean damageOffHand;
+    private final boolean damageEquipped;
+    private final boolean damageAccessories;
     private final boolean damageHotbar;
     private final boolean damageInventory;
-    private final boolean damageCurios;
-    private final boolean damageTrinkets;
-    private final boolean damageAccessories;
-    private final List<String> excludedItems;
-    private final ExclusionMatcher exclusionMatcher;
 
     public KeepButPenaltyConfig(
             boolean keepInventory,
-            boolean enableExperiencePenalty,
-            double experienceKeepRatio,
-            boolean preserveHungerOnDeath,
-            int minRespawnFoodLevel,
             boolean skipOnPvp,
-            List<String> respawnDebuffs,
-            List<Integer> respawnDebuffDurationsSecondsByDeath,
-            int respawnDebuffStreakResetSeconds,
+            double experienceKeepRatio,
+            int minRespawnFoodLevel,
+            int respawnDebuffSeconds,
             boolean showRespawnSummary,
-            boolean enableDurabilityPenalty,
-            DurabilityPenaltyMode penaltyMode,
             double durabilityPercent,
-            int durabilityFlat,
             boolean allowBreak,
-            boolean damageArmor,
-            boolean damageMainHand,
-            boolean damageOffHand,
-            boolean damageHotbar,
-            boolean damageInventory,
-            boolean damageCurios,
-            boolean damageTrinkets,
+            boolean damageEquipped,
             boolean damageAccessories,
-            List<String> excludedItems
+            boolean damageHotbar,
+            boolean damageInventory
     ) {
         this.keepInventory = keepInventory;
-        this.enableExperiencePenalty = enableExperiencePenalty;
-        this.experienceKeepRatio = ExperiencePenaltyPolicy.clampRatio(experienceKeepRatio);
-        this.preserveHungerOnDeath = preserveHungerOnDeath;
-        this.minRespawnFoodLevel = HungerPenaltyPolicy.clampFoodLevel(minRespawnFoodLevel);
         this.skipOnPvp = skipOnPvp;
-        this.respawnDebuffs = sanitizeDebuffs(respawnDebuffs);
-        this.respawnDebuffDurationsSecondsByDeath = sanitizeDurations(respawnDebuffDurationsSecondsByDeath);
-        this.respawnDebuffStreakResetSeconds = Math.max(1, Math.min(DeathStreakPolicy.MAX_DURATION_SECONDS, respawnDebuffStreakResetSeconds));
+        this.experienceKeepRatio = ExperiencePenaltyPolicy.clampRatio(experienceKeepRatio);
+        this.minRespawnFoodLevel = HungerPenaltyPolicy.clampFoodLevel(minRespawnFoodLevel);
+        this.respawnDebuffSeconds = clampDebuffSeconds(respawnDebuffSeconds);
         this.showRespawnSummary = showRespawnSummary;
 
-        this.enableDurabilityPenalty = enableDurabilityPenalty;
-        this.penaltyMode = penaltyMode == null ? DurabilityPenaltyMode.PERCENT_MAX : penaltyMode;
         this.durabilityPercent = DurabilityPenaltyPolicy.clampPercent(durabilityPercent);
-        this.durabilityFlat = Math.max(0, durabilityFlat);
         this.allowBreak = allowBreak;
-        this.damageArmor = damageArmor;
-        this.damageMainHand = damageMainHand;
-        this.damageOffHand = damageOffHand;
+        this.damageEquipped = damageEquipped;
+        this.damageAccessories = damageAccessories;
         this.damageHotbar = damageHotbar;
         this.damageInventory = damageInventory;
-        this.damageCurios = damageCurios;
-        this.damageTrinkets = damageTrinkets;
-        this.damageAccessories = damageAccessories;
-        this.exclusionMatcher = ExclusionMatcher.compile(excludedItems);
-        this.excludedItems = this.exclusionMatcher.normalizedEntries();
     }
 
     public static KeepButPenaltyConfig defaults() {
         return new KeepButPenaltyConfig(
                 true,
-                true,
+                false,
                 0.75D,
-                true,
                 6,
-                false,
-                List.of(),
-                List.of(),
-                600,
+                0,
                 true,
-                true,
-                DurabilityPenaltyMode.PERCENT_MAX,
                 0.10D,
-                80,
                 false,
                 true,
                 true,
-                true,
                 false,
-                false,
-                true,
-                true,
-                true,
-                DEFAULT_EXCLUDED_ITEMS
+                false
         );
     }
 
@@ -161,9 +132,13 @@ public final class KeepButPenaltyConfig {
 
         KeepButPenaltyConfig loaded;
         if (Files.isRegularFile(primary)) {
-            loaded = readFile(primary, false);
+            ParseOutcome outcome = readFile(primary, false);
+            loaded = outcome.config();
+            if (outcome.migrated()) {
+                writeFile(primary, loaded);
+            }
         } else if (Files.isRegularFile(legacy)) {
-            loaded = readFile(legacy, true);
+            loaded = readFile(legacy, true).config();
             writeFile(primary, loaded);
         } else {
             loaded = defaults();
@@ -184,146 +159,256 @@ public final class KeepButPenaltyConfig {
     }
 
     public static KeepButPenaltyConfig parse(String content, boolean migratingFromLegacy) {
+        return parseInternal(content, migratingFromLegacy).config();
+    }
+
+    /**
+     * Maps legacy fixed-point durability loss (e.g. old default 80) to a bounded percentage
+     * so migrated FLAT configs never silently disable durability wear.
+     */
+    public static double migrateFlatToPercent(int flatPoints) {
+        if (flatPoints <= 0) {
+            return 0.0D;
+        }
+        double rounded = Math.round((flatPoints / FLAT_MIGRATION_REFERENCE_DURABILITY) * 100.0D) / 100.0D;
+        return Math.max(0.01D, Math.min(1.0D, rounded));
+    }
+
+    public static int clampDebuffSeconds(int seconds) {
+        return Math.max(0, Math.min(MAX_DEBUFF_SECONDS, seconds));
+    }
+
+    private record ParseOutcome(KeepButPenaltyConfig config, boolean migrated) {}
+
+    private static ParseOutcome parseInternal(String content, boolean migratingFromLegacy) {
         Map<String, Object> raw = SimpleToml.parse(content);
         KeepButPenaltyConfig d = defaults();
+        boolean hasLegacy = migratingFromLegacy || containsLegacyKey(raw);
 
         boolean keepInv = readBool(raw, "death.keepInventory", "keepInventory", d.keepInventory);
-        boolean enableXp = readBool(raw, "death.enableExperiencePenalty", "enableExperiencePenalty", d.enableExperiencePenalty);
-        double xpRatio = readDouble(raw, "death.experienceKeepRatio", "experienceKeepRatio", d.experienceKeepRatio);
-        boolean preserveHunger = readBool(raw, "death.preserveHungerOnDeath", "preserveHungerOnDeath", d.preserveHungerOnDeath);
-        int minFood = readInt(raw, "death.minRespawnFoodLevel", "minRespawnFoodLevel", d.minRespawnFoodLevel);
         boolean skipPvp = readBool(raw, "death.skipOnPvp", "skipOnPvp", d.skipOnPvp);
-        List<String> debuffs = readStringList(raw, "death.respawnDebuffs", "respawnDebuffs", d.respawnDebuffs);
-        List<Integer> durations = readIntList(
-                raw,
-                "death.respawnDebuffDurationsSecondsByDeath",
-                "respawnDebuffDurationsSecondsByDeath",
-                d.respawnDebuffDurationsSecondsByDeath);
-        int streakReset = readInt(
-                raw,
-                "death.respawnDebuffStreakResetSeconds",
-                "respawnDebuffStreakResetSeconds",
-                d.respawnDebuffStreakResetSeconds);
-        boolean showSummary = readBool(raw, "death.showRespawnSummary", "showRespawnSummary", d.showRespawnSummary);
 
-        boolean enableDurability = readBool(raw, "durability.enableDurabilityPenalty", "enableDurabilityPenalty", d.enableDurabilityPenalty);
+        // Migrate enableExperiencePenalty=false -> experienceKeepRatio=1.0
+        boolean enableXp = readBool(raw, "death.enableExperiencePenalty", "enableExperiencePenalty", true);
+        double xpRatio = enableXp
+                ? readDouble(raw, "death.experienceKeepRatio", "experienceKeepRatio", d.experienceKeepRatio)
+                : 1.0D;
 
-        String rawMode = readString(raw, "durability.penaltyMode", "penaltyMode", null);
-        DurabilityPenaltyMode mode;
-        if (rawMode != null) {
-            mode = DurabilityPenaltyMode.parse(rawMode, DurabilityPenaltyMode.PERCENT_MAX);
-        } else if (migratingFromLegacy && enableDurability) {
-            // Preserve legacy fixed-point durability behavior when migrating an active legacy config.
-            mode = DurabilityPenaltyMode.FLAT;
+        // Migrate preserveHungerOnDeath=false -> minRespawnFoodLevel=20 (disabled)
+        boolean preserveHunger = readBool(raw, "death.preserveHungerOnDeath", "preserveHungerOnDeath", true);
+        int minFood = preserveHunger
+                ? readInt(raw, "death.minRespawnFoodLevel", "minRespawnFoodLevel", d.minRespawnFoodLevel)
+                : HungerPenaltyPolicy.MAX_FOOD_LEVEL;
+
+        // Migrate respawnDebuffs / respawnDebuffDurationsSecondsByDeath -> respawnDebuffSeconds
+        int debuffSeconds;
+        if (hasKey(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds")) {
+            debuffSeconds = readInt(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds", d.respawnDebuffSeconds);
         } else {
-            mode = DurabilityPenaltyMode.PERCENT_MAX;
+            debuffSeconds = migrateLegacyDebuffSeconds(raw);
         }
 
-        double durPercent = readDouble(raw, "durability.durabilityPercent", "durabilityPercent", d.durabilityPercent);
-        int durFlat = readInt(raw, "durability.durabilityFlat", "durabilityFlat",
-                readInt(raw, "durability.durabilityLoss", "durabilityLoss", d.durabilityFlat));
+        boolean showSummary = readBool(raw, "death.showRespawnSummary", "showRespawnSummary", d.showRespawnSummary);
+
+        // Migrate enableDurabilityPenalty / penaltyMode / durabilityFlat / durabilityLoss -> durabilityPercent
+        boolean enableDurability = readBool(raw, "durability.enableDurabilityPenalty", "enableDurabilityPenalty", true);
+        double durPercent;
+        if (!enableDurability) {
+            durPercent = 0.0D;
+        } else {
+            String rawMode = readString(raw, "durability.penaltyMode", "penaltyMode", null);
+            boolean explicitFlat = rawMode != null && "FLAT".equalsIgnoreCase(rawMode.trim());
+            boolean legacyFlat = migratingFromLegacy
+                    && !hasKey(raw, "durability.durabilityPercent", "durabilityPercent")
+                    && hasKey(raw, "durability.durabilityLoss", "durabilityLoss");
+            if (explicitFlat || legacyFlat) {
+                int flat = readInt(raw, "durability.durabilityFlat", "durabilityFlat",
+                        readInt(raw, "durability.durabilityLoss", "durabilityLoss", 80));
+                durPercent = migrateFlatToPercent(flat);
+                LOGGER.log(System.Logger.Level.INFO,
+                        "Migrated legacy flat durability loss (" + flat + ") to durabilityPercent=" + formatDouble(durPercent));
+            } else {
+                durPercent = readDouble(raw, "durability.durabilityPercent", "durabilityPercent", d.durabilityPercent);
+            }
+        }
 
         boolean allowBreakVal = hasKey(raw, "durability.allowBreak", "allowBreak")
                 ? readBool(raw, "durability.allowBreak", "allowBreak", d.allowBreak)
                 : readBool(raw, "durability.allowZeroDurability", "allowZeroDurability", d.allowBreak);
 
-        boolean dmgArmor = readBool(raw, "durability.damageArmor", "damageArmor", d.damageArmor);
-        boolean dmgMain = readBool(raw, "durability.damageMainHand", "damageMainHand", d.damageMainHand);
-        boolean dmgOff = readBool(raw, "durability.damageOffHand", "damageOffHand", d.damageOffHand);
+        // Migrate damageArmor / damageMainHand / damageOffHand -> damageEquipped
+        boolean dmgEquipped;
+        if (hasKey(raw, "durability.damageEquipped", "damageEquipped")) {
+            dmgEquipped = readBool(raw, "durability.damageEquipped", "damageEquipped", d.damageEquipped);
+        } else {
+            dmgEquipped = readAnyPresentBool(raw, d.damageEquipped,
+                    "durability.damageArmor", "damageArmor",
+                    "durability.damageMainHand", "damageMainHand",
+                    "durability.damageOffHand", "damageOffHand");
+        }
+
+        // Migrate damageCurios / damageTrinkets / damageAccessories -> unified damageAccessories
+        boolean dmgAccessories;
+        if (hasKey(raw, "durability.damageCurios", "damageCurios")
+                || hasKey(raw, "durability.damageTrinkets", "damageTrinkets")) {
+            dmgAccessories = readAnyPresentBool(raw, d.damageAccessories,
+                    "durability.damageCurios", "damageCurios",
+                    "durability.damageTrinkets", "damageTrinkets",
+                    "durability.damageAccessories", "damageAccessories");
+        } else {
+            dmgAccessories = readBool(raw, "durability.damageAccessories", "damageAccessories", d.damageAccessories);
+        }
+
         boolean dmgHotbar = readBool(raw, "durability.damageHotbar", "damageHotbar", d.damageHotbar);
         boolean dmgInventory = readBool(raw, "durability.damageInventory", "damageInventory", d.damageInventory);
-        boolean dmgCurios = readBool(raw, "durability.damageCurios", "damageCurios", d.damageCurios);
-        boolean dmgTrinkets = readBool(raw, "durability.damageTrinkets", "damageTrinkets", d.damageTrinkets);
-        boolean dmgAccessories = readBool(raw, "durability.damageAccessories", "damageAccessories", d.damageAccessories);
-        List<String> excluded = readStringList(raw, "durability.excludedItems", "excludedItems", d.excludedItems);
 
-        return new KeepButPenaltyConfig(
+        logCustomExcludedItemsNote(raw);
+
+        KeepButPenaltyConfig config = new KeepButPenaltyConfig(
                 keepInv,
-                enableXp,
-                xpRatio,
-                preserveHunger,
-                minFood,
                 skipPvp,
-                debuffs,
-                durations,
-                streakReset,
+                xpRatio,
+                minFood,
+                debuffSeconds,
                 showSummary,
-                enableDurability,
-                mode,
                 durPercent,
-                durFlat,
                 allowBreakVal,
-                dmgArmor,
-                dmgMain,
-                dmgOff,
-                dmgHotbar,
-                dmgInventory,
-                dmgCurios,
-                dmgTrinkets,
+                dmgEquipped,
                 dmgAccessories,
-                excluded
+                dmgHotbar,
+                dmgInventory
         );
+        return new ParseOutcome(config, hasLegacy);
+    }
+
+    private static int migrateLegacyDebuffSeconds(Map<String, Object> raw) {
+        Object debuffsObj = getRaw(raw, "death.respawnDebuffs", "respawnDebuffs");
+        if (!(debuffsObj instanceof List<?> debuffs) || debuffs.isEmpty()) {
+            return 0;
+        }
+        Object scheduleObj = getRaw(raw, "death.respawnDebuffDurationsSecondsByDeath", "respawnDebuffDurationsSecondsByDeath");
+        if (scheduleObj instanceof List<?> schedule) {
+            for (Object item : schedule) {
+                int seconds = parsePositiveInt(item);
+                if (seconds > 0) {
+                    int clamped = clampDebuffSeconds(seconds);
+                    LOGGER.log(System.Logger.Level.INFO,
+                            "Migrated legacy respawn debuff schedule to respawnDebuffSeconds=" + clamped);
+                    return clamped;
+                }
+            }
+        }
+        for (Object item : debuffs) {
+            if (item == null) continue;
+            String[] fields = item.toString().split(",", -1);
+            if (fields.length == 3) {
+                int seconds = parsePositiveInt(fields[1]);
+                if (seconds > 0) {
+                    int clamped = clampDebuffSeconds(seconds);
+                    LOGGER.log(System.Logger.Level.INFO,
+                            "Migrated legacy respawnDebuffs entry to respawnDebuffSeconds=" + clamped);
+                    return clamped;
+                }
+            }
+        }
+        return 0;
+    }
+
+    private static void logCustomExcludedItemsNote(Map<String, Object> raw) {
+        Object excludedObj = getRaw(raw, "durability.excludedItems", "excludedItems");
+        if (!(excludedObj instanceof List<?> list)) return;
+        for (Object item : list) {
+            if (item == null) continue;
+            String entry = item.toString().trim().toLowerCase(Locale.ROOT);
+            if (!entry.isEmpty() && !DEFAULT_LEGACY_EXCLUDED_ITEMS.contains(entry)) {
+                LOGGER.log(System.Logger.Level.INFO,
+                        "Custom durability.excludedItems entries are now managed via the #keep_but_penalty:excluded item tag.");
+                return;
+            }
+        }
+    }
+
+    private static boolean containsLegacyKey(Map<String, Object> raw) {
+        for (String legacyKey : LEGACY_KEYS) {
+            if (raw.containsKey(legacyKey)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static boolean readAnyPresentBool(Map<String, Object> raw, boolean defaultVal, String... pairs) {
+        boolean anyPresent = false;
+        boolean anyTrue = false;
+        for (int i = 0; i + 1 < pairs.length; i += 2) {
+            if (hasKey(raw, pairs[i], pairs[i + 1])) {
+                anyPresent = true;
+                if (readBool(raw, pairs[i], pairs[i + 1], false)) {
+                    anyTrue = true;
+                }
+            }
+        }
+        return anyPresent ? anyTrue : defaultVal;
+    }
+
+    private static int parsePositiveInt(Object value) {
+        if (value instanceof Number n) {
+            int v = n.intValue();
+            return Math.max(0, v);
+        }
+        if (value instanceof String s) {
+            try {
+                return Math.max(0, Integer.parseInt(s.trim()));
+            } catch (NumberFormatException ignored) {
+                return 0;
+            }
+        }
+        return 0;
     }
 
     public String toToml() {
         StringBuilder sb = new StringBuilder();
-        sb.append("# Keep But Penalty 2.0.1 Configuration\n");
-        sb.append("# Changes saved in-game take effect immediately.\n\n");
+        sb.append("# Keep But Penalty 2.1.0 Configuration\n");
+        sb.append("# All options match the in-game Config Screen 1:1. Changes take effect immediately.\n");
+        sb.append("# To exempt specific items from durability wear, add them to the #keep_but_penalty:excluded item tag.\n\n");
 
         sb.append("[death]\n");
         sb.append("# Project keepInventory=true during player death/respawn without changing the world gamerule.\n");
         sb.append("keepInventory = ").append(keepInventory).append('\n');
-        sb.append("# Apply experience penalty on death using exact vanilla level/progress math.\n");
-        sb.append("enableExperiencePenalty = ").append(enableExperiencePenalty).append('\n');
-        sb.append("# Fraction of total experience kept after death (0.0 to 1.0, default 0.75 = keep 75%, lose 25%).\n");
-        sb.append("experienceKeepRatio = ").append(formatDouble(experienceKeepRatio)).append('\n');
-        sb.append("# Preserve below-full hunger across death to prevent suicide hunger resets.\n");
-        sb.append("preserveHungerOnDeath = ").append(preserveHungerOnDeath).append('\n');
-        sb.append("# Minimum food level restored on respawn when preserveHungerOnDeath is enabled (0 to 20).\n");
-        sb.append("minRespawnFoodLevel = ").append(minRespawnFoodLevel).append('\n');
         sb.append("# Skip penalties when killed by another player (inventory is still kept if keepInventory = true).\n");
         sb.append("skipOnPvp = ").append(skipOnPvp).append('\n');
-        sb.append("# Respawn debuffs as \"effect_id,duration_seconds,level\" (e.g. \"minecraft:weakness,60,1\").\n");
-        sb.append("respawnDebuffs = ").append(SimpleToml.formatStringArray(respawnDebuffs)).append('\n');
-        sb.append("# Optional progressive debuff durations (seconds) by consecutive death; 0 skips that death.\n");
-        sb.append("respawnDebuffDurationsSecondsByDeath = ").append(SimpleToml.formatIntArray(respawnDebuffDurationsSecondsByDeath)).append('\n');
-        sb.append("# Seconds without dying before the consecutive-death streak resets (1 to 86400).\n");
-        sb.append("respawnDebuffStreakResetSeconds = ").append(respawnDebuffStreakResetSeconds).append('\n');
+        sb.append("# Fraction of total experience kept after death (0.0 to 1.0; 1.0 disables XP penalty, default 0.75).\n");
+        sb.append("experienceKeepRatio = ").append(formatDouble(experienceKeepRatio)).append('\n');
+        sb.append("# Minimum food level restored on respawn (0 to 20; 20 restores vanilla full hunger, default 6).\n");
+        sb.append("minRespawnFoodLevel = ").append(minRespawnFoodLevel).append('\n');
+        sb.append("# Respawn Weakness I duration in seconds (0 to 300; 0 disables respawn debuff).\n");
+        sb.append("respawnDebuffSeconds = ").append(respawnDebuffSeconds).append('\n');
         sb.append("# Show a concise Actionbar summary of death penalties after respawning.\n");
         sb.append("showRespawnSummary = ").append(showRespawnSummary).append("\n\n");
 
         sb.append("[durability]\n");
-        sb.append("# Apply durability penalty to equipped items on death.\n");
-        sb.append("enableDurabilityPenalty = ").append(enableDurabilityPenalty).append('\n');
-        sb.append("# Durability loss mode: \"PERCENT_MAX\" (% of max durability) or \"FLAT\" (fixed points).\n");
-        sb.append("penaltyMode = ").append(SimpleToml.escapeString(penaltyMode.name())).append('\n');
-        sb.append("# Fraction of max durability removed in PERCENT_MAX mode (0.0 to 1.0, default 0.10 = 10%).\n");
+        sb.append("# Fraction of max durability removed on death (0.0 to 1.0; 0.0 disables durability penalty, default 0.10).\n");
         sb.append("durabilityPercent = ").append(formatDouble(durabilityPercent)).append('\n');
-        sb.append("# Fixed durability points removed in FLAT mode.\n");
-        sb.append("durabilityFlat = ").append(durabilityFlat).append('\n');
-        sb.append("# Allow items reaching max damage to trigger vanilla hurtAndBreak (false clamps at 1 durability left).\n");
+        sb.append("# Allow items reaching max damage to break via vanilla hurtAndBreak (false clamps at 1 durability left).\n");
         sb.append("allowBreak = ").append(allowBreak).append('\n');
-        sb.append("damageArmor = ").append(damageArmor).append('\n');
-        sb.append("damageMainHand = ").append(damageMainHand).append('\n');
-        sb.append("damageOffHand = ").append(damageOffHand).append('\n');
+        sb.append("# Apply durability penalty to equipped armor, main-hand, and off-hand items.\n");
+        sb.append("damageEquipped = ").append(damageEquipped).append('\n');
+        sb.append("# Apply durability penalty to equipped accessories (Curios / Trinkets / Accessories, auto-detected).\n");
+        sb.append("damageAccessories = ").append(damageAccessories).append('\n');
         sb.append("# Apply durability penalty to damageable items in hotbar slots (0-8).\n");
         sb.append("damageHotbar = ").append(damageHotbar).append('\n');
         sb.append("# Apply durability penalty to damageable items in main inventory slots (9-35, excluding hotbar).\n");
         sb.append("damageInventory = ").append(damageInventory).append('\n');
-        sb.append("damageCurios = ").append(damageCurios).append('\n');
-        sb.append("damageTrinkets = ").append(damageTrinkets).append('\n');
-        sb.append("damageAccessories = ").append(damageAccessories).append('\n');
-        sb.append("# Item IDs (\"minecraft:elytra\") or item tags (\"#keep_but_penalty:excluded\") exempt from durability loss.\n");
-        sb.append("excludedItems = ").append(SimpleToml.formatStringArray(excludedItems)).append('\n');
         return sb.toString();
     }
 
-    private static KeepButPenaltyConfig readFile(Path path, boolean migratingFromLegacy) {
+    private static ParseOutcome readFile(Path path, boolean migratingFromLegacy) {
         try {
             String content = Files.readString(path, StandardCharsets.UTF_8);
-            return parse(content, migratingFromLegacy);
+            return parseInternal(content, migratingFromLegacy);
         } catch (IOException e) {
-            return defaults();
+            LOGGER.log(System.Logger.Level.WARNING, "Failed to read config file " + path + "; using defaults.", e);
+            return new ParseOutcome(defaults(), false);
         }
     }
 
@@ -332,7 +417,8 @@ public final class KeepButPenaltyConfig {
             Path parent = path.getParent();
             if (parent != null) Files.createDirectories(parent);
             Files.writeString(path, cfg.toToml(), StandardCharsets.UTF_8);
-        } catch (IOException ignored) {
+        } catch (IOException e) {
+            LOGGER.log(System.Logger.Level.WARNING, "Failed to write config file " + path, e);
         }
     }
 
@@ -360,7 +446,9 @@ public final class KeepButPenaltyConfig {
         if (val instanceof String s) {
             try {
                 return Integer.parseInt(s.trim());
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
         }
         return def;
     }
@@ -371,7 +459,9 @@ public final class KeepButPenaltyConfig {
         if (val instanceof String s) {
             try {
                 return Double.parseDouble(s.trim());
-            } catch (NumberFormatException ignored) {}
+            } catch (NumberFormatException ignored) {
+                return def;
+            }
         }
         return def;
     }
@@ -379,57 +469,6 @@ public final class KeepButPenaltyConfig {
     private static String readString(Map<String, Object> raw, String qualified, String fallback, String def) {
         Object val = getRaw(raw, qualified, fallback);
         return val instanceof String s ? s : def;
-    }
-
-    private static List<String> readStringList(Map<String, Object> raw, String qualified, String fallback, List<String> def) {
-        Object val = getRaw(raw, qualified, fallback);
-        if (!(val instanceof List<?> list)) return def;
-        List<String> out = new ArrayList<>();
-        for (Object item : list) {
-            if (item != null) {
-                String text = item.toString().trim();
-                if (!text.isEmpty()) out.add(text);
-            }
-        }
-        return out;
-    }
-
-    private static List<Integer> readIntList(Map<String, Object> raw, String qualified, String fallback, List<Integer> def) {
-        Object val = getRaw(raw, qualified, fallback);
-        if (!(val instanceof List<?> list)) return def;
-        List<Integer> out = new ArrayList<>();
-        for (Object item : list) {
-            if (item instanceof Number n) {
-                out.add(n.intValue());
-            } else if (item instanceof String s) {
-                try {
-                    out.add(Integer.parseInt(s.trim()));
-                } catch (NumberFormatException ignored) {}
-            }
-        }
-        return out;
-    }
-
-    private static List<String> sanitizeDebuffs(List<String> raw) {
-        if (raw == null || raw.isEmpty()) return List.of();
-        List<String> valid = new ArrayList<>();
-        for (String entry : raw) {
-            if (RespawnDebuffSpec.isValid(entry)) {
-                valid.add(entry.trim());
-            }
-        }
-        return Collections.unmodifiableList(valid);
-    }
-
-    private static List<Integer> sanitizeDurations(List<Integer> raw) {
-        if (raw == null || raw.isEmpty()) return List.of();
-        List<Integer> valid = new ArrayList<>();
-        for (Integer seconds : raw) {
-            if (seconds != null && seconds >= 0 && seconds <= DeathStreakPolicy.MAX_DURATION_SECONDS) {
-                valid.add(seconds);
-            }
-        }
-        return Collections.unmodifiableList(valid);
     }
 
     private static String formatDouble(double value) {
@@ -444,73 +483,16 @@ public final class KeepButPenaltyConfig {
     }
 
     public boolean keepInventory() { return keepInventory; }
-    public boolean enableExperiencePenalty() { return enableExperiencePenalty; }
-    public double experienceKeepRatio() { return experienceKeepRatio; }
-    public boolean preserveHungerOnDeath() { return preserveHungerOnDeath; }
-    public int minRespawnFoodLevel() { return minRespawnFoodLevel; }
     public boolean skipOnPvp() { return skipOnPvp; }
-    public List<String> respawnDebuffs() { return respawnDebuffs; }
-    public List<Integer> respawnDebuffDurationsSecondsByDeath() { return respawnDebuffDurationsSecondsByDeath; }
-    public int respawnDebuffStreakResetSeconds() { return respawnDebuffStreakResetSeconds; }
+    public double experienceKeepRatio() { return experienceKeepRatio; }
+    public int minRespawnFoodLevel() { return minRespawnFoodLevel; }
+    public int respawnDebuffSeconds() { return respawnDebuffSeconds; }
     public boolean showRespawnSummary() { return showRespawnSummary; }
 
-    public boolean enableDurabilityPenalty() { return enableDurabilityPenalty; }
-    public DurabilityPenaltyMode penaltyMode() { return penaltyMode; }
     public double durabilityPercent() { return durabilityPercent; }
-    public int durabilityFlat() { return durabilityFlat; }
     public boolean allowBreak() { return allowBreak; }
-    public boolean damageArmor() { return damageArmor; }
-    public boolean damageMainHand() { return damageMainHand; }
-    public boolean damageOffHand() { return damageOffHand; }
+    public boolean damageEquipped() { return damageEquipped; }
+    public boolean damageAccessories() { return damageAccessories; }
     public boolean damageHotbar() { return damageHotbar; }
     public boolean damageInventory() { return damageInventory; }
-    public boolean damageCurios() { return damageCurios; }
-    public boolean damageTrinkets() { return damageTrinkets; }
-    public boolean damageAccessories() { return damageAccessories; }
-    public List<String> excludedItems() { return excludedItems; }
-    public ExclusionMatcher exclusionMatcher() { return exclusionMatcher; }
-
-    public KeepButPenaltyConfig withScreenValues(
-            boolean keepInventory,
-            boolean skipOnPvp,
-            boolean enableExperiencePenalty,
-            double experienceKeepRatio,
-            boolean enableDurabilityPenalty,
-            DurabilityPenaltyMode penaltyMode,
-            double durabilityPercent,
-            int durabilityFlat,
-            boolean allowBreak,
-            boolean damageHotbar,
-            boolean damageInventory,
-            boolean preserveHungerOnDeath,
-            int minRespawnFoodLevel,
-            boolean showRespawnSummary
-    ) {
-        return new KeepButPenaltyConfig(
-                keepInventory,
-                enableExperiencePenalty,
-                experienceKeepRatio,
-                preserveHungerOnDeath,
-                minRespawnFoodLevel,
-                skipOnPvp,
-                this.respawnDebuffs,
-                this.respawnDebuffDurationsSecondsByDeath,
-                this.respawnDebuffStreakResetSeconds,
-                showRespawnSummary,
-                enableDurabilityPenalty,
-                penaltyMode,
-                durabilityPercent,
-                durabilityFlat,
-                allowBreak,
-                this.damageArmor,
-                this.damageMainHand,
-                this.damageOffHand,
-                damageHotbar,
-                damageInventory,
-                this.damageCurios,
-                this.damageTrinkets,
-                this.damageAccessories,
-                this.excludedItems
-        );
-    }
 }

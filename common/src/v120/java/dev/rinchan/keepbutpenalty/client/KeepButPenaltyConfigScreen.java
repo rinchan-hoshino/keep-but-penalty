@@ -1,6 +1,5 @@
 package dev.rinchan.keepbutpenalty.client;
 
-import dev.rinchan.keepbutpenalty.config.DurabilityPenaltyMode;
 import dev.rinchan.keepbutpenalty.config.KeepButPenaltyConfig;
 import net.minecraft.client.gui.GuiGraphics;
 import net.minecraft.client.gui.components.AbstractSliderButton;
@@ -9,23 +8,21 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** Native zero-dependency configuration screen using vanilla Minecraft 1.20.1 widgets. */
+/** Native zero-dependency configuration screen using vanilla Minecraft 1.20.1 widgets (1:1 with TOML). */
 public final class KeepButPenaltyConfigScreen extends Screen {
     private final Screen parent;
     private boolean keepInventory;
     private boolean skipOnPvp;
-    private boolean enableExperiencePenalty;
     private double experienceKeepRatio;
-    private boolean enableDurabilityPenalty;
-    private DurabilityPenaltyMode penaltyMode;
+    private int minRespawnFoodLevel;
+    private int respawnDebuffSeconds;
+    private boolean showRespawnSummary;
     private double durabilityPercent;
-    private int durabilityFlat;
     private boolean allowBreak;
+    private boolean damageEquipped;
+    private boolean damageAccessories;
     private boolean damageHotbar;
     private boolean damageInventory;
-    private boolean preserveHungerOnDeath;
-    private int minRespawnFoodLevel;
-    private boolean showRespawnSummary;
 
     public KeepButPenaltyConfigScreen(Screen parent) {
         super(Component.translatable("screen.keep_but_penalty.title"));
@@ -36,18 +33,16 @@ public final class KeepButPenaltyConfigScreen extends Screen {
     private void loadFrom(KeepButPenaltyConfig cfg) {
         this.keepInventory = cfg.keepInventory();
         this.skipOnPvp = cfg.skipOnPvp();
-        this.enableExperiencePenalty = cfg.enableExperiencePenalty();
         this.experienceKeepRatio = cfg.experienceKeepRatio();
-        this.enableDurabilityPenalty = cfg.enableDurabilityPenalty();
-        this.penaltyMode = cfg.penaltyMode();
+        this.minRespawnFoodLevel = cfg.minRespawnFoodLevel();
+        this.respawnDebuffSeconds = cfg.respawnDebuffSeconds();
+        this.showRespawnSummary = cfg.showRespawnSummary();
         this.durabilityPercent = cfg.durabilityPercent();
-        this.durabilityFlat = cfg.durabilityFlat();
         this.allowBreak = cfg.allowBreak();
+        this.damageEquipped = cfg.damageEquipped();
+        this.damageAccessories = cfg.damageAccessories();
         this.damageHotbar = cfg.damageHotbar();
         this.damageInventory = cfg.damageInventory();
-        this.preserveHungerOnDeath = cfg.preserveHungerOnDeath();
-        this.minRespawnFoodLevel = cfg.minRespawnFoodLevel();
-        this.showRespawnSummary = cfg.showRespawnSummary();
     }
 
     @Override
@@ -71,55 +66,59 @@ public final class KeepButPenaltyConfigScreen extends Screen {
                         (btn, value) -> this.skipOnPvp = value));
         y += stepY;
 
-        // Row 2: XP Penalty | XP Keep Ratio
-        this.addRenderableWidget(CycleButton.onOffBuilder(this.enableExperiencePenalty)
-                .create(left, y, colW, 20,
-                        Component.translatable("screen.keep_but_penalty.xp_penalty"),
-                        (btn, value) -> this.enableExperiencePenalty = value));
+        // Row 2: XP Keep Ratio (100% = Off) | Min Respawn Food (20 = Off)
         this.addRenderableWidget(new PercentSlider(
-                right, y, colW, 20,
+                left, y, colW, 20,
                 "screen.keep_but_penalty.xp_keep_ratio",
+                100, "screen.keep_but_penalty.xp_keep_ratio_off",
                 this.experienceKeepRatio,
                 v -> this.experienceKeepRatio = v));
+        this.addRenderableWidget(new IntSlider(
+                right, y, colW, 20,
+                "screen.keep_but_penalty.min_respawn_food",
+                20, "screen.keep_but_penalty.min_respawn_food_off",
+                0, 20, 1, this.minRespawnFoodLevel,
+                v -> this.minRespawnFoodLevel = v));
         y += stepY;
 
-        // Row 3: Durability Penalty | Penalty Mode
-        this.addRenderableWidget(CycleButton.onOffBuilder(this.enableDurabilityPenalty)
-                .create(left, y, colW, 20,
-                        Component.translatable("screen.keep_but_penalty.durability_penalty"),
-                        (btn, value) -> this.enableDurabilityPenalty = value));
-        this.addRenderableWidget(CycleButton.<DurabilityPenaltyMode>builder(KeepButPenaltyConfigScreen::modeLabel)
-                .withValues(DurabilityPenaltyMode.PERCENT_MAX, DurabilityPenaltyMode.FLAT)
-                .withInitialValue(this.penaltyMode)
+        // Row 3: Respawn Weakness (0 = Off) | Show Respawn Summary
+        this.addRenderableWidget(new IntSlider(
+                left, y, colW, 20,
+                "screen.keep_but_penalty.respawn_debuff",
+                0, "screen.keep_but_penalty.respawn_debuff_off",
+                0, KeepButPenaltyConfig.MAX_DEBUFF_SECONDS, 5, this.respawnDebuffSeconds,
+                v -> this.respawnDebuffSeconds = v));
+        this.addRenderableWidget(CycleButton.onOffBuilder(this.showRespawnSummary)
                 .create(right, y, colW, 20,
-                        Component.translatable("screen.keep_but_penalty.penalty_mode"),
-                        (btn, value) -> {
-                            this.penaltyMode = value;
-                            this.rebuildWidgets();
-                        }));
+                        Component.translatable("screen.keep_but_penalty.show_summary"),
+                        (btn, value) -> this.showRespawnSummary = value));
         y += stepY;
 
-        // Row 4: Durability Loss Value | Allow Break
-        if (this.penaltyMode == DurabilityPenaltyMode.PERCENT_MAX) {
-            this.addRenderableWidget(new PercentSlider(
-                    left, y, colW, 20,
-                    "screen.keep_but_penalty.durability_percent",
-                    this.durabilityPercent,
-                    v -> this.durabilityPercent = v));
-        } else {
-            this.addRenderableWidget(new IntSlider(
-                    left, y, colW, 20,
-                    "screen.keep_but_penalty.durability_flat",
-                    0, 500, 5, this.durabilityFlat,
-                    v -> this.durabilityFlat = v));
-        }
+        // Row 4: Durability Loss (0% = Off) | Allow Break
+        this.addRenderableWidget(new PercentSlider(
+                left, y, colW, 20,
+                "screen.keep_but_penalty.durability_percent",
+                0, "screen.keep_but_penalty.durability_percent_off",
+                this.durabilityPercent,
+                v -> this.durabilityPercent = v));
         this.addRenderableWidget(CycleButton.onOffBuilder(this.allowBreak)
                 .create(right, y, colW, 20,
                         Component.translatable("screen.keep_but_penalty.allow_break"),
                         (btn, value) -> this.allowBreak = value));
         y += stepY;
 
-        // Row 5: Damage Hotbar | Damage Inventory
+        // Row 5: Damage Equipped | Damage Accessories
+        this.addRenderableWidget(CycleButton.onOffBuilder(this.damageEquipped)
+                .create(left, y, colW, 20,
+                        Component.translatable("screen.keep_but_penalty.damage_equipped"),
+                        (btn, value) -> this.damageEquipped = value));
+        this.addRenderableWidget(CycleButton.onOffBuilder(this.damageAccessories)
+                .create(right, y, colW, 20,
+                        Component.translatable("screen.keep_but_penalty.damage_accessories"),
+                        (btn, value) -> this.damageAccessories = value));
+        y += stepY;
+
+        // Row 6: Damage Hotbar | Damage Inventory
         this.addRenderableWidget(CycleButton.onOffBuilder(this.damageHotbar)
                 .create(left, y, colW, 20,
                         Component.translatable("screen.keep_but_penalty.damage_hotbar"),
@@ -128,25 +127,6 @@ public final class KeepButPenaltyConfigScreen extends Screen {
                 .create(right, y, colW, 20,
                         Component.translatable("screen.keep_but_penalty.damage_inventory"),
                         (btn, value) -> this.damageInventory = value));
-        y += stepY;
-
-        // Row 6: Preserve Hunger | Min Respawn Food
-        this.addRenderableWidget(CycleButton.onOffBuilder(this.preserveHungerOnDeath)
-                .create(left, y, colW, 20,
-                        Component.translatable("screen.keep_but_penalty.preserve_hunger"),
-                        (btn, value) -> this.preserveHungerOnDeath = value));
-        this.addRenderableWidget(new IntSlider(
-                right, y, colW, 20,
-                "screen.keep_but_penalty.min_respawn_food",
-                0, 20, 1, this.minRespawnFoodLevel,
-                v -> this.minRespawnFoodLevel = v));
-        y += stepY;
-
-        // Row 7: Show Respawn Summary
-        this.addRenderableWidget(CycleButton.onOffBuilder(this.showRespawnSummary)
-                .create(left, y, totalW, 20,
-                        Component.translatable("screen.keep_but_penalty.show_summary"),
-                        (btn, value) -> this.showRespawnSummary = value));
 
         // Bottom Action Buttons
         int btnY = Math.min(this.height - 28, y + 32);
@@ -172,30 +152,22 @@ public final class KeepButPenaltyConfigScreen extends Screen {
     }
 
     private void saveAndClose() {
-        KeepButPenaltyConfig updated = KeepButPenaltyConfig.get().withScreenValues(
+        KeepButPenaltyConfig updated = new KeepButPenaltyConfig(
                 this.keepInventory,
                 this.skipOnPvp,
-                this.enableExperiencePenalty,
                 this.experienceKeepRatio,
-                this.enableDurabilityPenalty,
-                this.penaltyMode,
-                this.durabilityPercent,
-                this.durabilityFlat,
-                this.allowBreak,
-                this.damageHotbar,
-                this.damageInventory,
-                this.preserveHungerOnDeath,
                 this.minRespawnFoodLevel,
-                this.showRespawnSummary
+                this.respawnDebuffSeconds,
+                this.showRespawnSummary,
+                this.durabilityPercent,
+                this.allowBreak,
+                this.damageEquipped,
+                this.damageAccessories,
+                this.damageHotbar,
+                this.damageInventory
         );
         KeepButPenaltyConfig.updateAndSave(updated);
         onClose();
-    }
-
-    private static Component modeLabel(DurabilityPenaltyMode mode) {
-        return Component.translatable(mode == DurabilityPenaltyMode.FLAT
-                ? "screen.keep_but_penalty.mode.flat"
-                : "screen.keep_but_penalty.mode.percent_max");
     }
 
     @Override
@@ -214,11 +186,19 @@ public final class KeepButPenaltyConfigScreen extends Screen {
 
     private static final class PercentSlider extends AbstractSliderButton {
         private final String translationKey;
+        private final int offPercent;
+        private final String offTranslationKey;
         private final java.util.function.DoubleConsumer onChange;
 
-        PercentSlider(int x, int y, int w, int h, String translationKey, double initial, java.util.function.DoubleConsumer onChange) {
+        PercentSlider(
+                int x, int y, int w, int h,
+                String translationKey, int offPercent, String offTranslationKey,
+                double initial, java.util.function.DoubleConsumer onChange
+        ) {
             super(x, y, w, h, Component.empty(), Math.max(0.0D, Math.min(1.0D, initial)));
             this.translationKey = translationKey;
+            this.offPercent = offPercent;
+            this.offTranslationKey = offTranslationKey;
             this.onChange = onChange;
             updateMessage();
         }
@@ -226,7 +206,11 @@ public final class KeepButPenaltyConfigScreen extends Screen {
         @Override
         protected void updateMessage() {
             int pct = (int) Math.round(this.value * 100.0D);
-            this.setMessage(Component.translatable(this.translationKey, pct));
+            if (pct == this.offPercent) {
+                this.setMessage(Component.translatable(this.offTranslationKey));
+            } else {
+                this.setMessage(Component.translatable(this.translationKey, pct));
+            }
         }
 
         @Override
@@ -238,15 +222,23 @@ public final class KeepButPenaltyConfigScreen extends Screen {
 
     private static final class IntSlider extends AbstractSliderButton {
         private final String translationKey;
+        private final int offValue;
+        private final String offTranslationKey;
         private final int min;
         private final int max;
         private final int step;
         private final java.util.function.IntConsumer onChange;
 
-        IntSlider(int x, int y, int w, int h, String translationKey, int min, int max, int step, int initial, java.util.function.IntConsumer onChange) {
+        IntSlider(
+                int x, int y, int w, int h,
+                String translationKey, int offValue, String offTranslationKey,
+                int min, int max, int step, int initial, java.util.function.IntConsumer onChange
+        ) {
             super(x, y, w, h, Component.empty(),
                     max > min ? (double) (Math.max(min, Math.min(max, initial)) - min) / (double) (max - min) : 0.0D);
             this.translationKey = translationKey;
+            this.offValue = offValue;
+            this.offTranslationKey = offTranslationKey;
             this.min = min;
             this.max = max;
             this.step = Math.max(1, step);
@@ -262,7 +254,12 @@ public final class KeepButPenaltyConfigScreen extends Screen {
 
         @Override
         protected void updateMessage() {
-            this.setMessage(Component.translatable(this.translationKey, currentInt()));
+            int val = currentInt();
+            if (val == this.offValue) {
+                this.setMessage(Component.translatable(this.offTranslationKey));
+            } else {
+                this.setMessage(Component.translatable(this.translationKey, val));
+            }
         }
 
         @Override

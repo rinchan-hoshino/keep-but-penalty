@@ -1,9 +1,7 @@
 package dev.rinchan.keepbutpenalty.policy;
 
-import dev.rinchan.keepbutpenalty.config.DurabilityPenaltyMode;
-
 /**
- * Pure durability penalty computation following the vanilla-decoupled breaking protocol.
+ * Pure percentage-based durability penalty computation following the vanilla-decoupled breaking protocol.
  */
 public final class DurabilityPenaltyPolicy {
     private DurabilityPenaltyPolicy() {}
@@ -20,12 +18,9 @@ public final class DurabilityPenaltyPolicy {
         }
     }
 
-    public static int computeLoss(int maxDamage, DurabilityPenaltyMode mode, double percent, int flat) {
+    public static int computeLoss(int maxDamage, double percent) {
         if (maxDamage <= 0) {
             return 0;
-        }
-        if (mode == DurabilityPenaltyMode.FLAT) {
-            return Math.max(0, flat);
         }
         double clampedPercent = clampPercent(percent);
         if (clampedPercent <= 0.0D) {
@@ -37,16 +32,14 @@ public final class DurabilityPenaltyPolicy {
     public static Outcome evaluate(
             int currentDamage,
             int maxDamage,
-            DurabilityPenaltyMode mode,
             double percent,
-            int flat,
             boolean allowBreak,
             boolean isElytra
     ) {
         if (maxDamage <= 0) {
             return Outcome.none();
         }
-        int loss = computeLoss(maxDamage, mode, percent, flat);
+        int loss = computeLoss(maxDamage, percent);
         if (loss <= 0) {
             return Outcome.none();
         }

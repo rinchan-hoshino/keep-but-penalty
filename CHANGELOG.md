@@ -2,6 +2,19 @@
 
 All notable changes to **Keep But Penalty** are documented in this file.
 
+## [2.1.0] - 2026-12-19
+
+### Changed
+- **Streamlined 12-option configuration (1:1 TOML ↔ Config Screen)**: Reduced configuration from 24 keys (14 in GUI) to 12 clean options with complete 1:1 parity between `config/keep_but_penalty.toml` and `KeepButPenaltyConfigScreen` across all 12 targets:
+  - Removed redundant master switches (`enableExperiencePenalty`, `preserveHungerOnDeath`, `enableDurabilityPenalty`); sentinel values (`experienceKeepRatio = 1.0`, `minRespawnFoodLevel = 20`, `durabilityPercent = 0.0`) disable each penalty directly.
+  - Unified `damageCurios`, `damageTrinkets`, and `damageAccessories` into a single `damageAccessories` toggle; `AccessoryCompat` now inspects all loaded accessory frameworks through one unified entrypoint and uses vanilla `Container`/`Tuple` interfaces directly (fixing intermediary-obfuscation reflection issues on Fabric 1.20.1/1.21.1) with one-time warning logs instead of silent `Throwable` catches.
+  - Merged `damageArmor`, `damageMainHand`, and `damageOffHand` into `damageEquipped`, leaving 4 intuitive slot toggles (`damageEquipped`, `damageAccessories`, `damageHotbar`, `damageInventory`).
+  - Simplified durability loss to percentage-only (`durabilityPercent`), removing `penaltyMode` and `durabilityFlat`.
+  - Replaced the 3 hidden consecutive-death debuff parameters (`respawnDebuffs`, `respawnDebuffDurationsSecondsByDeath`, `respawnDebuffStreakResetSeconds`) and per-player death-streak NBT persistence with a single GUI-exposed `respawnDebuffSeconds` slider (`0–300s`, Weakness I).
+  - Moved item exclusions into the native `#keep_but_penalty:excluded` datapack item tag (with built-in optional entries for Tinkers' Construct, Tetra, and SlashBlade).
+- **Automatic migration**: Existing `2.0.x` `keep_but_penalty.toml` and `1.x` `keep_but_penalty-common.toml` files migrate automatically on startup and rewrite to the clean `2.1.0` schema (including proportional `FLAT` → `durabilityPercent` conversion).
+- **Localization**: Updated `en_us`, `zh_cn`, `zh_tw`, and `ja_jp` translations and removed all orphaned keys.
+
 ## [2.0.6] - 2026-12-12
 
 ### Added

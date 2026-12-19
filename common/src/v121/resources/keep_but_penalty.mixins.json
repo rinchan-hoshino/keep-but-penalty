@@ -5,7 +5,6 @@
   "compatibilityLevel": "JAVA_21",
   "refmap": "keep_but_penalty.refmap.json",
   "mixins": [
-    "DeathStreakPersistenceMixin",
     "GameRulesMixin",
     "PlayerListMixin",
     "ServerPlayerMixin"

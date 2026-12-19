@@ -25,6 +25,12 @@ class HungerPenaltyPolicyTest {
     }
 
     @Test
+    void maxFoodFloorDisablesHungerPreservation() {
+        HungerPenaltyPolicy.Result disabled = HungerPenaltyPolicy.computeRespawnHunger(2, 0.0f, 20);
+        assertFalse(disabled.apply());
+    }
+
+    @Test
     void zeroFloorAllowsStarvationPreservationWhenConfigured() {
         HungerPenaltyPolicy.Result res = HungerPenaltyPolicy.computeRespawnHunger(0, 0.0f, 0);
         assertTrue(res.apply());

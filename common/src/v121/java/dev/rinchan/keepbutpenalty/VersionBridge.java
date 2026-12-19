@@ -1,6 +1,5 @@
 package dev.rinchan.keepbutpenalty;
 
-import dev.rinchan.keepbutpenalty.config.ExclusionMatcher;
 import java.util.function.Consumer;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
@@ -11,22 +10,19 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.TagKey;
 import net.minecraft.world.effect.MobEffectInstance;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 
 /** Minecraft 1.21.1 version bridge. */
 public final class VersionBridge {
+    private static final TagKey<Item> EXCLUDED_TAG = TagKey.create(
+            Registries.ITEM, ResourceLocation.fromNamespaceAndPath(KeepButPenalty.MOD_ID, "excluded"));
+    private static final int HOTBAR_SIZE = 9;
+
     private VersionBridge() {}
 
-    public static boolean isExcluded(ItemStack stack, ExclusionMatcher matcher) {
-        if (matcher == null || (matcher.itemIds().isEmpty() && matcher.tagIds().isEmpty())) {
-            return false;
-        }
-        ResourceLocation key = BuiltInRegistries.ITEM.getKey(stack.getItem());
-        String itemId = key != null ? key.toString() : null;
-        return matcher.matches(itemId, tagId -> {
-            ResourceLocation loc = ResourceLocation.tryParse(tagId);
-            return loc != null && stack.is(TagKey.create(Registries.ITEM, loc));
-        });
+    public static boolean isExcluded(ItemStack stack) {
+        return stack.is(EXCLUDED_TAG);
     }
 
     public static void hurtAndBreak(ItemStack stack, int amount, ServerPlayer player, EquipmentSlot slot) {
@@ -50,8 +46,6 @@ public final class VersionBridge {
     public static void sendActionBar(ServerPlayer player, Component message) {
         player.displayClientMessage(message, true);
     }
-
-    private static final int HOTBAR_SIZE = 9;
 
     public static void forEachHotbarItem(ServerPlayer player, Consumer<ItemStack> consumer) {
         var items = player.getInventory().items;
