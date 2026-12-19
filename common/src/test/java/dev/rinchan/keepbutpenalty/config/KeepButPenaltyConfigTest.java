@@ -3,6 +3,7 @@ package dev.rinchan.keepbutpenalty.config;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -16,7 +17,8 @@ class KeepButPenaltyConfigTest {
         assertFalse(cfg.skipOnPvp());
         assertEquals(0.75D, cfg.experienceKeepRatio(), 1e-6);
         assertEquals(6, cfg.minRespawnFoodLevel());
-        assertEquals(0, cfg.respawnDebuffSeconds());
+        assertEquals(List.of(), cfg.respawnDebuffDurationsSecondsByDeath());
+        assertEquals(600, cfg.respawnDebuffStreakResetSeconds());
         assertTrue(cfg.showRespawnSummary());
 
         assertEquals(0.10D, cfg.durabilityPercent(), 1e-6);
@@ -28,9 +30,9 @@ class KeepButPenaltyConfigTest {
     }
 
     @Test
-    void tomlRoundTripPreservesAllTwelveFields() {
+    void tomlRoundTripPreservesAllThirteenFields() {
         KeepButPenaltyConfig original = new KeepButPenaltyConfig(
-                true, true, 0.60D, 8, 45, false,
+                true, true, 0.60D, 8, List.of(0, 30, 60, 120), 900, false,
                 0.15D, true, false, false, true, true
         );
         String toml = original.toToml();
@@ -40,7 +42,8 @@ class KeepButPenaltyConfigTest {
         assertEquals(original.skipOnPvp(), parsed.skipOnPvp());
         assertEquals(original.experienceKeepRatio(), parsed.experienceKeepRatio(), 1e-4);
         assertEquals(original.minRespawnFoodLevel(), parsed.minRespawnFoodLevel());
-        assertEquals(original.respawnDebuffSeconds(), parsed.respawnDebuffSeconds());
+        assertEquals(original.respawnDebuffDurationsSecondsByDeath(), parsed.respawnDebuffDurationsSecondsByDeath());
+        assertEquals(original.respawnDebuffStreakResetSeconds(), parsed.respawnDebuffStreakResetSeconds());
         assertEquals(original.showRespawnSummary(), parsed.showRespawnSummary());
         assertEquals(original.durabilityPercent(), parsed.durabilityPercent(), 1e-4);
         assertEquals(original.allowBreak(), parsed.allowBreak());
@@ -53,6 +56,7 @@ class KeepButPenaltyConfigTest {
         assertFalse(toml.contains("enableExperiencePenalty"));
         assertFalse(toml.contains("enableDurabilityPenalty"));
         assertFalse(toml.contains("preserveHungerOnDeath"));
+        assertFalse(toml.contains("respawnDebuffs ="));
         assertFalse(toml.contains("penaltyMode"));
         assertFalse(toml.contains("durabilityFlat"));
         assertFalse(toml.contains("damageCurios"));
@@ -62,7 +66,7 @@ class KeepButPenaltyConfigTest {
     }
 
     @Test
-    void migratesV20xTomlAndRewritesCleanSchema(@TempDir Path tempDir) throws Exception {
+    void migratesV20xTomlPreservingProgressiveScheduleAndRewritesCleanSchema(@TempDir Path tempDir) throws Exception {
         String v20x = """
                 [death]
                 keepInventory = true
@@ -72,7 +76,7 @@ class KeepButPenaltyConfigTest {
                 minRespawnFoodLevel = 6
                 skipOnPvp = true
                 respawnDebuffs = ["minecraft:weakness,45,1", "minecraft:slowness,45,1"]
-                respawnDebuffDurationsSecondsByDeath = [0, 30, 60]
+                respawnDebuffDurationsSecondsByDeath = [0, 30, 60, 120]
                 respawnDebuffStreakResetSeconds = 600
                 showRespawnSummary = false
 
@@ -101,7 +105,8 @@ class KeepButPenaltyConfigTest {
         assertTrue(migrated.skipOnPvp());
         assertEquals(1.0D, migrated.experienceKeepRatio(), 1e-6);
         assertEquals(20, migrated.minRespawnFoodLevel());
-        assertEquals(30, migrated.respawnDebuffSeconds());
+        assertEquals(List.of(0, 30, 60, 120), migrated.respawnDebuffDurationsSecondsByDeath());
+        assertEquals(600, migrated.respawnDebuffStreakResetSeconds());
         assertFalse(migrated.showRespawnSummary());
 
         assertEquals(0.20D, migrated.durabilityPercent(), 1e-6);
@@ -116,12 +121,13 @@ class KeepButPenaltyConfigTest {
         assertFalse(rewritten.contains("enableExperiencePenalty"));
         assertFalse(rewritten.contains("penaltyMode"));
         assertFalse(rewritten.contains("damageCurios"));
+        assertFalse(rewritten.contains("respawnDebuffs ="));
         assertTrue(rewritten.contains("damageEquipped = false"));
-        assertTrue(rewritten.contains("respawnDebuffSeconds = 30"));
+        assertTrue(rewritten.contains("respawnDebuffDurationsSecondsByDeath = [0, 30, 60, 120]"));
     }
 
     @Test
-    void migratesLegacyCommonTomlWithActiveFlatDurability(@TempDir Path tempDir) throws Exception {
+    void migratesLegacyCommonTomlWithActiveFlatDurabilityAndSchedule(@TempDir Path tempDir) throws Exception {
         String legacy = """
                 [death]
                 keepInventory = true
@@ -146,7 +152,8 @@ class KeepButPenaltyConfigTest {
         KeepButPenaltyConfig migrated = KeepButPenaltyConfig.load(tempDir);
         assertTrue(Files.isRegularFile(tempDir.resolve(KeepButPenaltyConfig.FILE_NAME)));
         assertEquals(0.5D, migrated.experienceKeepRatio(), 1e-6);
-        assertEquals(15, migrated.respawnDebuffSeconds());
+        assertEquals(List.of(0, 15, 30), migrated.respawnDebuffDurationsSecondsByDeath());
+        assertEquals(300, migrated.respawnDebuffStreakResetSeconds());
         assertEquals(6, migrated.minRespawnFoodLevel());
 
         assertEquals(0.16D, migrated.durabilityPercent(), 1e-6);
@@ -183,12 +190,22 @@ class KeepButPenaltyConfigTest {
     }
 
     @Test
-    void migratesDirectDebuffDurationWhenNoSchedulePresent() {
+    void migratesLegacyRespawnDebuffsOnlyToSingleElementDurationList() {
         String oldCfg = """
                 [death]
-                respawnDebuffs = ["minecraft:weakness,75,2"]
+                respawnDebuffs = ["minecraft:weakness,60,0"]
                 """;
         KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(oldCfg, false);
-        assertEquals(75, parsed.respawnDebuffSeconds());
+        assertEquals(List.of(60), parsed.respawnDebuffDurationsSecondsByDeath());
+    }
+
+    @Test
+    void clampsStreakResetSecondsToValidRange() {
+        String raw = """
+                [death]
+                respawnDebuffStreakResetSeconds = 5
+                """;
+        KeepButPenaltyConfig parsed = KeepButPenaltyConfig.parse(raw, false);
+        assertEquals(KeepButPenaltyConfig.MIN_STREAK_RESET_SECONDS, parsed.respawnDebuffStreakResetSeconds());
     }
 }

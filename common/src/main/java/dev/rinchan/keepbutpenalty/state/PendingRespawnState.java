@@ -6,7 +6,7 @@ package dev.rinchan.keepbutpenalty.state;
  */
 public record PendingRespawnState(
         boolean active,
-        int debuffSeconds,
+        boolean applyDebuffs,
         boolean hasHungerSnapshot,
         int beforeFoodLevel,
         float beforeSaturationLevel,
@@ -17,6 +17,6 @@ public record PendingRespawnState(
         int durabilityPercentDisplay
 ) {
     public static PendingRespawnState empty() {
-        return new PendingRespawnState(false, 0, false, 20, 5.0f, 0, 0, 0, 0, 0);
+        return new PendingRespawnState(false, false, false, 20, 5.0f, 0, 0, 0, 0, 0);
     }
 }

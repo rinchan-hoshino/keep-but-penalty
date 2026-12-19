@@ -1,6 +1,8 @@
 package dev.rinchan.keepbutpenalty.policy;
 
 import dev.rinchan.keepbutpenalty.config.KeepButPenaltyConfig;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Random;
 import org.junit.jupiter.api.Test;
 
@@ -9,7 +11,7 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Fixed-seed randomized property fuzzing (>= 1,000 iterations per invariant)
  * covering XP exact inverse math, percentage durability bounds, hunger anti-suicide floor,
- * and legacy-to-2.1.0 config migration & clamping invariants.
+ * consecutive death-streak progressive schedules, and legacy-to-2.1.0 config migration.
  */
 class PenaltyInvariantsPropertyTest {
     private static final int ITERATIONS = 2_000;
@@ -32,7 +34,6 @@ class PenaltyInvariantsPropertyTest {
             int before = ExperiencePenaltyPolicy.totalExperience(level, progress);
             assertTrue(before >= 0, "totalExperience must be non-negative at iter=" + i);
 
-            // Exact inverse round-trip for any valid total XP
             ExperiencePenaltyPolicy.Result inverse = ExperiencePenaltyPolicy.fromTotalExperience(before);
             assertTrue(inverse.level() >= 0, "inverse level negative at iter=" + i);
             assertTrue(inverse.progress() >= 0.0f && inverse.progress() < 1.0f,
@@ -42,7 +43,6 @@ class PenaltyInvariantsPropertyTest {
             assertEquals(before, ExperiencePenaltyPolicy.totalExperience(inverse.level(), inverse.progress()),
                     "round-trip totalExperience mismatch at iter=" + i);
 
-            // Retention invariants
             ExperiencePenaltyPolicy.Result res = ExperiencePenaltyPolicy.applyRetention(level, progress, keepRatio);
             int expectedRemaining = (int) Math.floor(before * keepRatio);
             assertEquals(expectedRemaining, res.totalExperience(),
@@ -62,7 +62,6 @@ class PenaltyInvariantsPropertyTest {
                     ExperiencePenaltyPolicy.totalExperience(res.level(), res.progress()),
                     "retained round-trip mismatch at iter=" + i);
 
-            // Monotonicity in keepRatio
             double higherRatio = Math.min(1.0D, keepRatio + rng.nextDouble() * (1.0D - keepRatio));
             ExperiencePenaltyPolicy.Result higher = ExperiencePenaltyPolicy.applyRetention(level, progress, higherRatio);
             assertTrue(higher.totalExperience() >= res.totalExperience(),
@@ -74,9 +73,9 @@ class PenaltyInvariantsPropertyTest {
     void durabilityAllowBreakFalseAlwaysLeavesAtLeastOneDurability() {
         Random rng = new Random(0x5EED_0002_2026L);
         for (int i = 0; i < ITERATIONS; i++) {
-            int maxDamage = 1 + rng.nextInt(10_000); // 1..10000
-            int currentDamage = rng.nextInt(maxDamage); // 0..maxDamage-1 (unbroken item)
-            double percent = rng.nextDouble(); // [0.0, 1.0)
+            int maxDamage = 1 + rng.nextInt(10_000);
+            int currentDamage = rng.nextInt(maxDamage);
+            double percent = rng.nextDouble();
             if (i % 50 == 0) percent = 1.0D;
             if (i % 50 == 1) percent = 0.0D;
             boolean isElytra = rng.nextInt(5) == 0;
@@ -92,14 +91,10 @@ class PenaltyInvariantsPropertyTest {
                     : currentDamage;
             int remainingDurability = maxDamage - finalDamage;
             assertTrue(remainingDurability >= 1,
-                    "remaining durability must be >= 1 when allowBreak=false at iter=" + i
-                            + " (max=" + maxDamage + ", cur=" + currentDamage + ", final=" + finalDamage + ")");
-            assertTrue(finalDamage >= currentDamage,
-                    "damage must never decrease at iter=" + i);
-            assertTrue(finalDamage <= maxDamage - 1,
-                    "damage must never exceed maxDamage-1 at iter=" + i);
+                    "remaining durability must be >= 1 when allowBreak=false at iter=" + i);
+            assertTrue(finalDamage >= currentDamage, "damage must never decrease at iter=" + i);
+            assertTrue(finalDamage <= maxDamage - 1, "damage must never exceed maxDamage-1 at iter=" + i);
 
-            // Also verify allowBreak=true invariants for the same parameters
             DurabilityPenaltyPolicy.Outcome breakable = DurabilityPenaltyPolicy.evaluate(
                     currentDamage, maxDamage, percent, true, isElytra);
             if (isElytra) {
@@ -121,9 +116,9 @@ class PenaltyInvariantsPropertyTest {
     void hungerAntiSuicideFloorAndSaturationBoundsHold() {
         Random rng = new Random(0x5EED_0003_2026L);
         for (int i = 0; i < ITERATIONS; i++) {
-            int beforeFood = rng.nextInt(31) - 5; // -5..25
+            int beforeFood = rng.nextInt(31) - 5;
             float beforeSat = (i % 77 == 0) ? Float.NaN : (rng.nextFloat() * 35.0f - 5.0f);
-            int minFloor = rng.nextInt(31) - 5; // -5..25
+            int minFloor = rng.nextInt(31) - 5;
 
             int clampedBefore = HungerPenaltyPolicy.clampFoodLevel(beforeFood);
             int clampedFloor = HungerPenaltyPolicy.clampFoodLevel(minFloor);
@@ -145,13 +140,63 @@ class PenaltyInvariantsPropertyTest {
     }
 
     @Test
-    void configMigrationAndRoundTripPreserveBoundsAndSemantics() {
+    void deathStreakAndProgressiveScheduleAreMonotonicAndBounded() {
         Random rng = new Random(0x5EED_0004_2026L);
+        for (int i = 0; i < ITERATIONS; i++) {
+            int scheduleLen = 1 + rng.nextInt(8);
+            List<Integer> schedule = new ArrayList<>(scheduleLen);
+            int currentSec = rng.nextInt(30);
+            for (int j = 0; j < scheduleLen; j++) {
+                currentSec = Math.min(DeathStreakPolicy.MAX_DURATION_SECONDS, currentSec + rng.nextInt(60));
+                schedule.add(currentSec);
+            }
+
+            long resetTicks = 20L * (60 + rng.nextInt(1200));
+            long gameTime = rng.nextInt(10_000);
+            DeathStreakPolicy.State state = DeathStreakPolicy.State.empty();
+
+            int prevDuration = -1;
+            int prevDeaths = 0;
+            for (int step = 0; step < 10; step++) {
+                boolean forceReset = rng.nextInt(4) == 0;
+                long delta = forceReset
+                        ? resetTicks + rng.nextInt(1000)
+                        : rng.nextInt((int) Math.min(Integer.MAX_VALUE, resetTicks));
+                gameTime += delta;
+
+                state = DeathStreakPolicy.advance(state, gameTime, resetTicks);
+                assertTrue(state.deaths() >= 1, "streak deaths must be >= 1 at iter=" + i);
+                assertEquals(gameTime, state.lastDeathGameTime(), "lastDeathGameTime must match gameTime");
+
+                int duration = DeathStreakPolicy.durationSeconds(schedule, state.deaths());
+                assertTrue(duration >= schedule.get(0) && duration <= schedule.get(scheduleLen - 1),
+                        "duration out of schedule bounds at iter=" + i);
+
+                if (!forceReset && prevDeaths > 0) {
+                    assertEquals(prevDeaths + 1, state.deaths(),
+                            "streak must increment within reset window at iter=" + i);
+                    assertTrue(duration >= prevDuration,
+                            "non-decreasing schedule must be monotonic across consecutive deaths at iter=" + i);
+                } else {
+                    assertEquals(1, state.deaths(),
+                            "streak must reset to 1 on first death or after reset window at iter=" + i);
+                }
+                prevDeaths = state.deaths();
+                prevDuration = duration;
+            }
+        }
+    }
+
+    @Test
+    void configMigrationAndRoundTripPreserveBoundsAndSemantics() {
+        Random rng = new Random(0x5EED_0005_2026L);
         for (int i = 0; i < ITERATIONS; i++) {
             boolean enableXp = rng.nextBoolean();
             double rawXpRatio = rng.nextDouble() * 1.4D - 0.2D;
             boolean preserveHunger = rng.nextBoolean();
             int rawFood = rng.nextInt(31) - 5;
+            boolean hasSchedule = rng.nextBoolean();
+            int rawStreakReset = rng.nextInt(100_000) - 500;
             boolean enableDur = rng.nextBoolean();
             boolean useFlat = rng.nextBoolean();
             double rawPercent = rng.nextDouble() * 1.4D - 0.2D;
@@ -163,6 +208,10 @@ class PenaltyInvariantsPropertyTest {
             boolean trinkets = rng.nextBoolean();
             boolean accessories = rng.nextBoolean();
 
+            String scheduleLine = hasSchedule
+                    ? "respawnDebuffDurationsSecondsByDeath = [0, 30, 60, 120]"
+                    : "respawnDebuffs = [\"minecraft:weakness,45,0\"]";
+
             String legacyToml = String.format(java.util.Locale.ROOT, """
                     [death]
                     keepInventory = true
@@ -170,6 +219,8 @@ class PenaltyInvariantsPropertyTest {
                     experienceKeepRatio = %.4f
                     preserveHungerOnDeath = %s
                     minRespawnFoodLevel = %d
+                    %s
+                    respawnDebuffStreakResetSeconds = %d
 
                     [durability]
                     enableDurabilityPenalty = %s
@@ -184,18 +235,24 @@ class PenaltyInvariantsPropertyTest {
                     damageAccessories = %s
                     """,
                     enableXp, rawXpRatio, preserveHunger, rawFood,
+                    scheduleLine, rawStreakReset,
                     enableDur, useFlat ? "FLAT" : "PERCENT_MAX", rawPercent, rawFlat,
                     armor, main, off, curios, trinkets, accessories);
 
             KeepButPenaltyConfig migrated = KeepButPenaltyConfig.parse(legacyToml, false);
 
-            // Invariant 1: all numeric fields stay within valid domain
             assertTrue(migrated.experienceKeepRatio() >= 0.0D && migrated.experienceKeepRatio() <= 1.0D);
             assertTrue(migrated.minRespawnFoodLevel() >= 0 && migrated.minRespawnFoodLevel() <= 20);
-            assertTrue(migrated.respawnDebuffSeconds() >= 0 && migrated.respawnDebuffSeconds() <= KeepButPenaltyConfig.MAX_DEBUFF_SECONDS);
+            assertTrue(migrated.respawnDebuffStreakResetSeconds() >= KeepButPenaltyConfig.MIN_STREAK_RESET_SECONDS
+                    && migrated.respawnDebuffStreakResetSeconds() <= KeepButPenaltyConfig.MAX_STREAK_RESET_SECONDS);
             assertTrue(migrated.durabilityPercent() >= 0.0D && migrated.durabilityPercent() <= 1.0D);
 
-            // Invariant 2: disabled flags map deterministically to off-state sentinel values
+            if (hasSchedule) {
+                assertEquals(List.of(0, 30, 60, 120), migrated.respawnDebuffDurationsSecondsByDeath());
+            } else {
+                assertEquals(List.of(45), migrated.respawnDebuffDurationsSecondsByDeath());
+            }
+
             if (!enableXp) {
                 assertEquals(1.0D, migrated.experienceKeepRatio(), 1e-9);
             }
@@ -209,14 +266,14 @@ class PenaltyInvariantsPropertyTest {
                         "Active positive FLAT durability must never silently migrate to 0% at iter=" + i);
             }
 
-            // Invariant 3: merged slot booleans match logical OR of legacy sub-toggles
             assertEquals(armor || main || off, migrated.damageEquipped());
             assertEquals(curios || trinkets || accessories, migrated.damageAccessories());
 
-            // Invariant 4: idempotent round-trip through toToml()
             KeepButPenaltyConfig roundTrip = KeepButPenaltyConfig.parse(migrated.toToml(), false);
             assertEquals(migrated.experienceKeepRatio(), roundTrip.experienceKeepRatio(), 1e-4);
             assertEquals(migrated.minRespawnFoodLevel(), roundTrip.minRespawnFoodLevel());
+            assertEquals(migrated.respawnDebuffDurationsSecondsByDeath(), roundTrip.respawnDebuffDurationsSecondsByDeath());
+            assertEquals(migrated.respawnDebuffStreakResetSeconds(), roundTrip.respawnDebuffStreakResetSeconds());
             assertEquals(migrated.durabilityPercent(), roundTrip.durabilityPercent(), 1e-4);
             assertEquals(migrated.damageEquipped(), roundTrip.damageEquipped());
             assertEquals(migrated.damageAccessories(), roundTrip.damageAccessories());

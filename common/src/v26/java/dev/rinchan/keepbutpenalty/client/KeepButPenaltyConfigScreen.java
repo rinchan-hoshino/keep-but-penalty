@@ -1,6 +1,8 @@
 package dev.rinchan.keepbutpenalty.client;
 
 import dev.rinchan.keepbutpenalty.config.KeepButPenaltyConfig;
+import java.util.List;
+import java.util.stream.Collectors;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.AbstractSliderButton;
 import net.minecraft.client.gui.components.Button;
@@ -8,14 +10,26 @@ import net.minecraft.client.gui.components.CycleButton;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
-/** Native zero-dependency configuration screen using vanilla Minecraft 26.x widgets (1:1 with TOML). */
+/** Native zero-dependency configuration screen using vanilla Minecraft 26.x widgets (1:1 with TOML, 13 options). */
 public final class KeepButPenaltyConfigScreen extends VersionedScreen {
+    private static final int SLIDER_MAX_STREAK_RESET_SECONDS = 3600;
+
+    private enum DebuffPreset {
+        OFF,
+        FIXED_30,
+        FIXED_60,
+        STREAK,
+        CUSTOM
+    }
+
     private final Screen parent;
     private boolean keepInventory;
     private boolean skipOnPvp;
     private double experienceKeepRatio;
     private int minRespawnFoodLevel;
-    private int respawnDebuffSeconds;
+    private DebuffPreset debuffPreset;
+    private List<Integer> customDebuffDurations;
+    private int respawnDebuffStreakResetSeconds;
     private boolean showRespawnSummary;
     private double durabilityPercent;
     private boolean allowBreak;
@@ -35,7 +49,10 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
         this.skipOnPvp = cfg.skipOnPvp();
         this.experienceKeepRatio = cfg.experienceKeepRatio();
         this.minRespawnFoodLevel = cfg.minRespawnFoodLevel();
-        this.respawnDebuffSeconds = cfg.respawnDebuffSeconds();
+        List<Integer> durations = cfg.respawnDebuffDurationsSecondsByDeath();
+        this.debuffPreset = matchPreset(durations);
+        this.customDebuffDurations = this.debuffPreset == DebuffPreset.CUSTOM ? List.copyOf(durations) : List.of();
+        this.respawnDebuffStreakResetSeconds = cfg.respawnDebuffStreakResetSeconds();
         this.showRespawnSummary = cfg.showRespawnSummary();
         this.durabilityPercent = cfg.durabilityPercent();
         this.allowBreak = cfg.allowBreak();
@@ -43,6 +60,36 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
         this.damageAccessories = cfg.damageAccessories();
         this.damageHotbar = cfg.damageHotbar();
         this.damageInventory = cfg.damageInventory();
+    }
+
+    private static DebuffPreset matchPreset(List<Integer> durations) {
+        if (durations == null || durations.isEmpty()) return DebuffPreset.OFF;
+        if (durations.equals(KeepButPenaltyConfig.PRESET_FIXED_30)) return DebuffPreset.FIXED_30;
+        if (durations.equals(KeepButPenaltyConfig.PRESET_FIXED_60)) return DebuffPreset.FIXED_60;
+        if (durations.equals(KeepButPenaltyConfig.PRESET_STREAK)) return DebuffPreset.STREAK;
+        return DebuffPreset.CUSTOM;
+    }
+
+    private List<Integer> selectedDebuffDurations() {
+        return switch (this.debuffPreset) {
+            case OFF -> KeepButPenaltyConfig.PRESET_OFF;
+            case FIXED_30 -> KeepButPenaltyConfig.PRESET_FIXED_30;
+            case FIXED_60 -> KeepButPenaltyConfig.PRESET_FIXED_60;
+            case STREAK -> KeepButPenaltyConfig.PRESET_STREAK;
+            case CUSTOM -> this.customDebuffDurations;
+        };
+    }
+
+    private Component debuffPresetLabel(DebuffPreset preset) {
+        return switch (preset) {
+            case OFF -> Component.translatable("screen.keep_but_penalty.debuff_preset.off");
+            case FIXED_30 -> Component.translatable("screen.keep_but_penalty.debuff_preset.fixed_30");
+            case FIXED_60 -> Component.translatable("screen.keep_but_penalty.debuff_preset.fixed_60");
+            case STREAK -> Component.translatable("screen.keep_but_penalty.debuff_preset.streak");
+            case CUSTOM -> Component.translatable(
+                    "screen.keep_but_penalty.debuff_preset.custom",
+                    this.customDebuffDurations.stream().map(String::valueOf).collect(Collectors.joining("/")));
+        };
     }
 
     @Override
@@ -81,17 +128,24 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
                 v -> this.minRespawnFoodLevel = v));
         y += stepY;
 
-        // Row 3: Respawn Weakness (0 = Off) | Show Respawn Summary
+        // Row 3: Respawn Weakness Preset | Streak Reset Seconds
+        List<DebuffPreset> presetValues = this.customDebuffDurations.isEmpty()
+                ? List.of(DebuffPreset.OFF, DebuffPreset.FIXED_30, DebuffPreset.FIXED_60, DebuffPreset.STREAK)
+                : List.of(DebuffPreset.OFF, DebuffPreset.FIXED_30, DebuffPreset.FIXED_60, DebuffPreset.STREAK, DebuffPreset.CUSTOM);
+        this.addRenderableWidget(CycleButton.<DebuffPreset>builder(this::debuffPresetLabel, this.debuffPreset)
+                .withValues(presetValues)
+                .create(left, y, colW, 20,
+                        Component.translatable("screen.keep_but_penalty.respawn_debuff"),
+                        (btn, value) -> this.debuffPreset = value));
         this.addRenderableWidget(new IntSlider(
-                left, y, colW, 20,
-                "screen.keep_but_penalty.respawn_debuff",
-                0, "screen.keep_but_penalty.respawn_debuff_off",
-                0, KeepButPenaltyConfig.MAX_DEBUFF_SECONDS, 5, this.respawnDebuffSeconds,
-                v -> this.respawnDebuffSeconds = v));
-        this.addRenderableWidget(CycleButton.onOffBuilder(this.showRespawnSummary)
-                .create(right, y, colW, 20,
-                        Component.translatable("screen.keep_but_penalty.show_summary"),
-                        (btn, value) -> this.showRespawnSummary = value));
+                right, y, colW, 20,
+                "screen.keep_but_penalty.streak_reset",
+                -1, "",
+                KeepButPenaltyConfig.MIN_STREAK_RESET_SECONDS,
+                SLIDER_MAX_STREAK_RESET_SECONDS,
+                60,
+                this.respawnDebuffStreakResetSeconds,
+                v -> this.respawnDebuffStreakResetSeconds = v));
         y += stepY;
 
         // Row 4: Durability Loss (0% = Off) | Allow Break
@@ -127,6 +181,13 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
                 .create(right, y, colW, 20,
                         Component.translatable("screen.keep_but_penalty.damage_inventory"),
                         (btn, value) -> this.damageInventory = value));
+        y += stepY;
+
+        // Row 7: Show Respawn Summary
+        this.addRenderableWidget(CycleButton.onOffBuilder(this.showRespawnSummary)
+                .create(left, y, totalW, 20,
+                        Component.translatable("screen.keep_but_penalty.show_summary"),
+                        (btn, value) -> this.showRespawnSummary = value));
 
         // Bottom Action Buttons
         int btnY = Math.min(this.height - 28, y + 32);
@@ -157,7 +218,8 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
                 this.skipOnPvp,
                 this.experienceKeepRatio,
                 this.minRespawnFoodLevel,
-                this.respawnDebuffSeconds,
+                selectedDebuffDurations(),
+                this.respawnDebuffStreakResetSeconds,
                 this.showRespawnSummary,
                 this.durabilityPercent,
                 this.allowBreak,
@@ -225,6 +287,8 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
         private final int min;
         private final int max;
         private final int step;
+        private final int initialRaw;
+        private boolean touched;
         private final java.util.function.IntConsumer onChange;
 
         IntSlider(
@@ -240,11 +304,15 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
             this.min = min;
             this.max = max;
             this.step = Math.max(1, step);
+            this.initialRaw = initial;
             this.onChange = onChange;
             updateMessage();
         }
 
         private int currentInt() {
+            if (!this.touched && this.initialRaw > this.max) {
+                return this.initialRaw;
+            }
             int raw = this.min + (int) Math.round(this.value * (this.max - this.min));
             int snapped = ((raw + this.step / 2) / this.step) * this.step;
             return Math.max(this.min, Math.min(this.max, snapped));
@@ -253,7 +321,7 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
         @Override
         protected void updateMessage() {
             int val = currentInt();
-            if (val == this.offValue) {
+            if (this.offValue >= 0 && val == this.offValue) {
                 this.setMessage(Component.translatable(this.offTranslationKey));
             } else {
                 this.setMessage(Component.translatable(this.translationKey, val));
@@ -262,6 +330,7 @@ public final class KeepButPenaltyConfigScreen extends VersionedScreen {
 
         @Override
         protected void applyValue() {
+            this.touched = true;
             this.onChange.accept(currentInt());
         }
     }

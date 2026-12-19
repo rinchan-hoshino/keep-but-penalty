@@ -218,7 +218,7 @@ public final class KeepButPenaltyGameTests {
     }
 
     @GameTest(template = EMPTY_TEMPLATE, templateNamespace = KeepButPenaltyE2EMod.MOD_ID)
-    public static void respawnWeaknessDebuffAppliesWhenConfigured(GameTestHelper helper) {
+    public static void progressiveConsecutiveDeathWeakness(GameTestHelper helper) {
         ServerLevel level = helper.getLevel();
         level.getGameRules().getRule(GameRules.RULE_KEEPINVENTORY).set(false, level.getServer());
         writeAndReloadConfig("""
@@ -227,7 +227,8 @@ public final class KeepButPenaltyGameTests {
                 skipOnPvp = false
                 experienceKeepRatio = 1.0
                 minRespawnFoodLevel = 20
-                respawnDebuffSeconds = 30
+                respawnDebuffDurationsSecondsByDeath = [0, 30, 60, 120]
+                respawnDebuffStreakResetSeconds = 600
                 showRespawnSummary = true
 
                 [durability]
@@ -242,13 +243,35 @@ public final class KeepButPenaltyGameTests {
         ConnectedPlayer conn = spawnRealPlayer(level, "E2EDebuffs");
         ServerPlayer active = conn.player();
         try {
+            // Death 1 -> schedule[0] = 0s -> first-death exempt, no Weakness
             active.hurt(level.damageSources().genericKill(), 1000.0f);
             active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
-            MobEffectInstance weakness = active.getEffect(MobEffects.WEAKNESS);
-            assertTrue(helper, weakness != null && weakness.getDuration() == 600 && weakness.getAmplifier() == 0,
-                    "Configured respawnDebuffSeconds=30 must apply Weakness I for 600 ticks");
+            assertTrue(helper, !active.hasEffect(MobEffects.WEAKNESS),
+                    "Death 1 (0s) must NOT apply Weakness");
             assertEq(helper, 20, active.getFoodData().getFoodLevel(),
                     "minRespawnFoodLevel=20 must restore vanilla full hunger");
+
+            // Death 2 -> schedule[1] = 30s (600 ticks) Weakness I
+            active.hurt(level.damageSources().genericKill(), 1000.0f);
+            active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
+            MobEffectInstance w2 = active.getEffect(MobEffects.WEAKNESS);
+            assertTrue(helper, w2 != null && w2.getDuration() == 600 && w2.getAmplifier() == 0,
+                    "Death 2 must apply Weakness I for 600 ticks");
+
+            // Death 3 -> schedule[2] = 60s (1200 ticks) Weakness I
+            active.hurt(level.damageSources().genericKill(), 1000.0f);
+            active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
+            MobEffectInstance w3 = active.getEffect(MobEffects.WEAKNESS);
+            assertTrue(helper, w3 != null && w3.getDuration() == 1200 && w3.getAmplifier() == 0,
+                    "Death 3 must apply Weakness I for 1200 ticks");
+
+            // Death 4 -> schedule[3] = 120s (2400 ticks) Weakness I
+            active.hurt(level.damageSources().genericKill(), 1000.0f);
+            active = level.getServer().getPlayerList().respawn(active, false, Entity.RemovalReason.KILLED);
+            MobEffectInstance w4 = active.getEffect(MobEffects.WEAKNESS);
+            assertTrue(helper, w4 != null && w4.getDuration() == 2400 && w4.getAmplifier() == 0,
+                    "Death 4 must apply Weakness I for 2400 ticks");
+
             helper.succeed();
         } finally {
             cleanupPlayer(level, active, conn.channel());

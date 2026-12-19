@@ -1,6 +1,7 @@
 package dev.rinchan.keepbutpenalty.config;
 
 import dev.rinchan.keepbutpenalty.KeepButPenalty;
+import dev.rinchan.keepbutpenalty.policy.DeathStreakPolicy;
 import dev.rinchan.keepbutpenalty.policy.DurabilityPenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.ExperiencePenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.HungerPenaltyPolicy;
@@ -8,6 +9,8 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -15,7 +18,7 @@ import java.util.Set;
 
 /**
  * Zero-dependency TOML configuration for Keep But Penalty 2.1.0.
- * Stored at config/keep_but_penalty.toml with 1:1 parity with KeepButPenaltyConfigScreen;
+ * Stored at config/keep_but_penalty.toml with 1:1 parity with KeepButPenaltyConfigScreen (13 options);
  * automatically migrates 2.0.x keys and legacy config/keep_but_penalty-common.toml on startup.
  */
 public final class KeepButPenaltyConfig {
@@ -23,15 +26,19 @@ public final class KeepButPenaltyConfig {
 
     public static final String FILE_NAME = "keep_but_penalty.toml";
     public static final String LEGACY_FILE_NAME = "keep_but_penalty-common.toml";
-    public static final int MAX_DEBUFF_SECONDS = 300;
+    public static final int MIN_STREAK_RESET_SECONDS = 60;
+    public static final int MAX_STREAK_RESET_SECONDS = DeathStreakPolicy.MAX_DURATION_SECONDS;
+    public static final List<Integer> PRESET_OFF = List.of();
+    public static final List<Integer> PRESET_FIXED_30 = List.of(30);
+    public static final List<Integer> PRESET_FIXED_60 = List.of(60);
+    public static final List<Integer> PRESET_STREAK = List.of(0, 30, 60, 120);
     private static final double FLAT_MIGRATION_REFERENCE_DURABILITY = 800.0D;
 
     private static final Set<String> LEGACY_KEYS = Set.of(
             "enableExperiencePenalty",
             "preserveHungerOnDeath",
             "respawnDebuffs",
-            "respawnDebuffDurationsSecondsByDeath",
-            "respawnDebuffStreakResetSeconds",
+            "respawnDebuffSeconds",
             "enableDurabilityPenalty",
             "penaltyMode",
             "durabilityFlat",
@@ -55,12 +62,13 @@ public final class KeepButPenaltyConfig {
     private static volatile KeepButPenaltyConfig current = defaults();
     private static volatile Path configPath;
 
-    // [death] (6 options)
+    // [death] (7 options)
     private final boolean keepInventory;
     private final boolean skipOnPvp;
     private final double experienceKeepRatio;
     private final int minRespawnFoodLevel;
-    private final int respawnDebuffSeconds;
+    private final List<Integer> respawnDebuffDurationsSecondsByDeath;
+    private final int respawnDebuffStreakResetSeconds;
     private final boolean showRespawnSummary;
 
     // [durability] (6 options)
@@ -76,7 +84,8 @@ public final class KeepButPenaltyConfig {
             boolean skipOnPvp,
             double experienceKeepRatio,
             int minRespawnFoodLevel,
-            int respawnDebuffSeconds,
+            List<Integer> respawnDebuffDurationsSecondsByDeath,
+            int respawnDebuffStreakResetSeconds,
             boolean showRespawnSummary,
             double durabilityPercent,
             boolean allowBreak,
@@ -89,7 +98,8 @@ public final class KeepButPenaltyConfig {
         this.skipOnPvp = skipOnPvp;
         this.experienceKeepRatio = ExperiencePenaltyPolicy.clampRatio(experienceKeepRatio);
         this.minRespawnFoodLevel = HungerPenaltyPolicy.clampFoodLevel(minRespawnFoodLevel);
-        this.respawnDebuffSeconds = clampDebuffSeconds(respawnDebuffSeconds);
+        this.respawnDebuffDurationsSecondsByDeath = sanitizeDurations(respawnDebuffDurationsSecondsByDeath);
+        this.respawnDebuffStreakResetSeconds = clampStreakResetSeconds(respawnDebuffStreakResetSeconds);
         this.showRespawnSummary = showRespawnSummary;
 
         this.durabilityPercent = DurabilityPenaltyPolicy.clampPercent(durabilityPercent);
@@ -106,7 +116,8 @@ public final class KeepButPenaltyConfig {
                 false,
                 0.75D,
                 6,
-                0,
+                PRESET_OFF,
+                600,
                 true,
                 0.10D,
                 false,
@@ -174,8 +185,8 @@ public final class KeepButPenaltyConfig {
         return Math.max(0.01D, Math.min(1.0D, rounded));
     }
 
-    public static int clampDebuffSeconds(int seconds) {
-        return Math.max(0, Math.min(MAX_DEBUFF_SECONDS, seconds));
+    public static int clampStreakResetSeconds(int seconds) {
+        return Math.max(MIN_STREAK_RESET_SECONDS, Math.min(MAX_STREAK_RESET_SECONDS, seconds));
     }
 
     private record ParseOutcome(KeepButPenaltyConfig config, boolean migrated) {}
@@ -200,13 +211,20 @@ public final class KeepButPenaltyConfig {
                 ? readInt(raw, "death.minRespawnFoodLevel", "minRespawnFoodLevel", d.minRespawnFoodLevel)
                 : HungerPenaltyPolicy.MAX_FOOD_LEVEL;
 
-        // Migrate respawnDebuffs / respawnDebuffDurationsSecondsByDeath -> respawnDebuffSeconds
-        int debuffSeconds;
-        if (hasKey(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds")) {
-            debuffSeconds = readInt(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds", d.respawnDebuffSeconds);
-        } else {
-            debuffSeconds = migrateLegacyDebuffSeconds(raw);
+        // Preserve respawnDebuffDurationsSecondsByDeath verbatim; if absent/empty, migrate legacy respawnDebuffs
+        List<Integer> durations = readIntList(
+                raw,
+                "death.respawnDebuffDurationsSecondsByDeath",
+                "respawnDebuffDurationsSecondsByDeath",
+                List.of());
+        if (durations.isEmpty()) {
+            durations = migrateLegacyDebuffDurations(raw);
         }
+        int streakReset = readInt(
+                raw,
+                "death.respawnDebuffStreakResetSeconds",
+                "respawnDebuffStreakResetSeconds",
+                d.respawnDebuffStreakResetSeconds);
 
         boolean showSummary = readBool(raw, "death.showRespawnSummary", "showRespawnSummary", d.showRespawnSummary);
 
@@ -269,7 +287,8 @@ public final class KeepButPenaltyConfig {
                 skipPvp,
                 xpRatio,
                 minFood,
-                debuffSeconds,
+                durations,
+                streakReset,
                 showSummary,
                 durPercent,
                 allowBreakVal,
@@ -281,37 +300,31 @@ public final class KeepButPenaltyConfig {
         return new ParseOutcome(config, hasLegacy);
     }
 
-    private static int migrateLegacyDebuffSeconds(Map<String, Object> raw) {
+    private static List<Integer> migrateLegacyDebuffDurations(Map<String, Object> raw) {
+        if (hasKey(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds")) {
+            int seconds = readInt(raw, "death.respawnDebuffSeconds", "respawnDebuffSeconds", 0);
+            if (seconds > 0) {
+                return List.of(Math.min(DeathStreakPolicy.MAX_DURATION_SECONDS, seconds));
+            }
+        }
         Object debuffsObj = getRaw(raw, "death.respawnDebuffs", "respawnDebuffs");
         if (!(debuffsObj instanceof List<?> debuffs) || debuffs.isEmpty()) {
-            return 0;
-        }
-        Object scheduleObj = getRaw(raw, "death.respawnDebuffDurationsSecondsByDeath", "respawnDebuffDurationsSecondsByDeath");
-        if (scheduleObj instanceof List<?> schedule) {
-            for (Object item : schedule) {
-                int seconds = parsePositiveInt(item);
-                if (seconds > 0) {
-                    int clamped = clampDebuffSeconds(seconds);
-                    LOGGER.log(System.Logger.Level.INFO,
-                            "Migrated legacy respawn debuff schedule to respawnDebuffSeconds=" + clamped);
-                    return clamped;
-                }
-            }
+            return List.of();
         }
         for (Object item : debuffs) {
             if (item == null) continue;
             String[] fields = item.toString().split(",", -1);
-            if (fields.length == 3) {
+            if (fields.length >= 2) {
                 int seconds = parsePositiveInt(fields[1]);
                 if (seconds > 0) {
-                    int clamped = clampDebuffSeconds(seconds);
+                    int clamped = Math.min(DeathStreakPolicy.MAX_DURATION_SECONDS, seconds);
                     LOGGER.log(System.Logger.Level.INFO,
-                            "Migrated legacy respawnDebuffs entry to respawnDebuffSeconds=" + clamped);
-                    return clamped;
+                            "Migrated legacy respawnDebuffs entry to respawnDebuffDurationsSecondsByDeath=[" + clamped + "]");
+                    return List.of(clamped);
                 }
             }
         }
-        return 0;
+        return List.of();
     }
 
     private static void logCustomExcludedItemsNote(Map<String, Object> raw) {
@@ -353,8 +366,7 @@ public final class KeepButPenaltyConfig {
 
     private static int parsePositiveInt(Object value) {
         if (value instanceof Number n) {
-            int v = n.intValue();
-            return Math.max(0, v);
+            return Math.max(0, n.intValue());
         }
         if (value instanceof String s) {
             try {
@@ -366,10 +378,21 @@ public final class KeepButPenaltyConfig {
         return 0;
     }
 
+    private static List<Integer> sanitizeDurations(List<Integer> raw) {
+        if (raw == null || raw.isEmpty()) return List.of();
+        List<Integer> valid = new ArrayList<>(raw.size());
+        for (Integer seconds : raw) {
+            if (seconds != null && seconds >= 0 && seconds <= DeathStreakPolicy.MAX_DURATION_SECONDS) {
+                valid.add(seconds);
+            }
+        }
+        return Collections.unmodifiableList(valid);
+    }
+
     public String toToml() {
         StringBuilder sb = new StringBuilder();
         sb.append("# Keep But Penalty 2.1.0 Configuration\n");
-        sb.append("# All options match the in-game Config Screen 1:1. Changes take effect immediately.\n");
+        sb.append("# All 13 options match the in-game Config Screen 1:1. Changes take effect immediately.\n");
         sb.append("# To exempt specific items from durability wear, add them to the #keep_but_penalty:excluded item tag.\n\n");
 
         sb.append("[death]\n");
@@ -381,8 +404,10 @@ public final class KeepButPenaltyConfig {
         sb.append("experienceKeepRatio = ").append(formatDouble(experienceKeepRatio)).append('\n');
         sb.append("# Minimum food level restored on respawn (0 to 20; 20 restores vanilla full hunger, default 6).\n");
         sb.append("minRespawnFoodLevel = ").append(minRespawnFoodLevel).append('\n');
-        sb.append("# Respawn Weakness I duration in seconds (0 to 300; 0 disables respawn debuff).\n");
-        sb.append("respawnDebuffSeconds = ").append(respawnDebuffSeconds).append('\n');
+        sb.append("# Respawn Weakness I durations (seconds) by consecutive death ([] disables, 0 skips that death, e.g. [0, 30, 60, 120]).\n");
+        sb.append("respawnDebuffDurationsSecondsByDeath = ").append(SimpleToml.formatIntArray(respawnDebuffDurationsSecondsByDeath)).append('\n');
+        sb.append("# Seconds without dying before the consecutive-death streak resets (60 to 86400, default 600).\n");
+        sb.append("respawnDebuffStreakResetSeconds = ").append(respawnDebuffStreakResetSeconds).append('\n');
         sb.append("# Show a concise Actionbar summary of death penalties after respawning.\n");
         sb.append("showRespawnSummary = ").append(showRespawnSummary).append("\n\n");
 
@@ -471,6 +496,23 @@ public final class KeepButPenaltyConfig {
         return val instanceof String s ? s : def;
     }
 
+    private static List<Integer> readIntList(Map<String, Object> raw, String qualified, String fallback, List<Integer> def) {
+        Object val = getRaw(raw, qualified, fallback);
+        if (!(val instanceof List<?> list)) return def;
+        List<Integer> out = new ArrayList<>();
+        for (Object item : list) {
+            if (item instanceof Number n) {
+                out.add(n.intValue());
+            } else if (item instanceof String s) {
+                try {
+                    out.add(Integer.parseInt(s.trim()));
+                } catch (NumberFormatException ignored) {
+                }
+            }
+        }
+        return out;
+    }
+
     private static String formatDouble(double value) {
         String formatted = String.format(Locale.ROOT, "%.4f", value);
         while (formatted.contains(".") && formatted.endsWith("0")) {
@@ -486,7 +528,8 @@ public final class KeepButPenaltyConfig {
     public boolean skipOnPvp() { return skipOnPvp; }
     public double experienceKeepRatio() { return experienceKeepRatio; }
     public int minRespawnFoodLevel() { return minRespawnFoodLevel; }
-    public int respawnDebuffSeconds() { return respawnDebuffSeconds; }
+    public List<Integer> respawnDebuffDurationsSecondsByDeath() { return respawnDebuffDurationsSecondsByDeath; }
+    public int respawnDebuffStreakResetSeconds() { return respawnDebuffStreakResetSeconds; }
     public boolean showRespawnSummary() { return showRespawnSummary; }
 
     public double durabilityPercent() { return durabilityPercent; }

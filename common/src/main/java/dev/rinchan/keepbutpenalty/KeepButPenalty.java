@@ -2,6 +2,7 @@ package dev.rinchan.keepbutpenalty;
 
 import dev.rinchan.keepbutpenalty.compat.AccessoryCompat;
 import dev.rinchan.keepbutpenalty.config.KeepButPenaltyConfig;
+import dev.rinchan.keepbutpenalty.policy.DeathStreakPolicy;
 import dev.rinchan.keepbutpenalty.policy.DurabilityPenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.ExperiencePenaltyPolicy;
 import dev.rinchan.keepbutpenalty.policy.HungerPenaltyPolicy;
@@ -42,12 +43,20 @@ public final class KeepButPenalty {
             return;
         }
 
-        // 1. Snapshot pre-death hunger before respawn resets it
+        // 1. Record consecutive death streak for progressive respawn weakness
+        long resetTicks = config.respawnDebuffStreakResetSeconds() * 20L;
+        access.keepButPenalty$setDeathStreak(DeathStreakPolicy.advance(
+                access.keepButPenalty$getDeathStreak(),
+                player.level().getGameTime(),
+                resetTicks
+        ));
+
+        // 2. Snapshot pre-death hunger before respawn resets it
         boolean captureHunger = config.minRespawnFoodLevel() < HungerPenaltyPolicy.MAX_FOOD_LEVEL;
         int beforeFood = captureHunger ? player.getFoodData().getFoodLevel() : HungerPenaltyPolicy.MAX_FOOD_LEVEL;
         float beforeSat = captureHunger ? player.getFoodData().getSaturationLevel() : 5.0f;
 
-        // 2. Apply experience penalty directly via exact math (never calls giveExperiencePoints)
+        // 3. Apply experience penalty directly via exact math (never calls giveExperiencePoints)
         int xpLost = 0;
         int xpLostPercent = 0;
         if (config.experienceKeepRatio() < 1.0D) {
@@ -63,7 +72,7 @@ public final class KeepButPenalty {
             xpLostPercent = (int) Math.round((1.0D - config.experienceKeepRatio()) * 100.0D);
         }
 
-        // 3. Apply durability penalty with IdentityHashMap deduplication
+        // 4. Apply durability penalty with IdentityHashMap deduplication
         int[] durabilityCounts = new int[2]; // [damaged, broken]
         if (config.durabilityPercent() > 0.0D) {
             Set<ItemStack> seen = Collections.newSetFromMap(new IdentityHashMap<>());
@@ -91,7 +100,7 @@ public final class KeepButPenalty {
 
         access.keepButPenalty$setPendingRespawn(new PendingRespawnState(
                 true,
-                config.respawnDebuffSeconds(),
+                !config.respawnDebuffDurationsSecondsByDeath().isEmpty(),
                 captureHunger,
                 beforeFood,
                 beforeSat,
@@ -131,11 +140,17 @@ public final class KeepButPenalty {
             }
         }
 
-        // 2. Apply optional respawn Weakness debuff
+        // 2. Apply progressive respawn Weakness I debuff based on consecutive death streak
         int debuffSecondsApplied = 0;
-        if (pending.debuffSeconds() > 0) {
-            if (VersionBridge.addMobEffect(player, RESPAWN_DEBUFF_EFFECT_ID, pending.debuffSeconds() * 20, 0)) {
-                debuffSecondsApplied = pending.debuffSeconds();
+        if (pending.applyDebuffs() && !config.respawnDebuffDurationsSecondsByDeath().isEmpty()) {
+            DeathStreakPolicy.State streak = access.keepButPenalty$getDeathStreak();
+            int scheduledSeconds = DeathStreakPolicy.durationSeconds(
+                    config.respawnDebuffDurationsSecondsByDeath(),
+                    streak.deaths()
+            );
+            if (scheduledSeconds > 0
+                    && VersionBridge.addMobEffect(player, RESPAWN_DEBUFF_EFFECT_ID, scheduledSeconds * 20, 0)) {
+                debuffSecondsApplied = scheduledSeconds;
             }
         }
 

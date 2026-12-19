@@ -18,13 +18,13 @@
   - **Won't shatter your gear by default**: With `allowBreak = false` (default), death wear stops at `1` durability so penalties never destroy an item outright. If you opt into `allowBreak = true`, items reaching `0` break normally (and respect anti-break mods like *Keep My Sword*). Vanilla Elytra always stops at its `1`-durability broken-wing state.
   - **Item & tag exclusions**: Add any item or tag to the `#keep_but_penalty:excluded` datapack item tag (Tinkers' Construct, Tetra, and SlashBlade tools are excluded by default).
 - **No dying to refill hunger**: Preserves below-full hunger across death with a configurable floor (`minRespawnFoodLevel = 6`, 3 drumsticks; set `20` to disable), preventing both free hunger resets and endless starvation loops.
-- **Optional respawn weakness & actionbar summary**: Optionally apply Weakness I on respawn (`respawnDebuffSeconds`, default `0` = off) and show a brief actionbar summary of what the death cost you.
+- **Optional progressive respawn weakness & actionbar summary**: Optionally apply Weakness I on respawn with fixed or consecutive-death progressive durations (`respawnDebuffDurationsSecondsByDeath`, e.g. `[0, 30, 60, 120]`, with `respawnDebuffStreakResetSeconds = 600`) and show a brief actionbar summary of what the death cost you.
 
 ![Config Screen](docs/screenshots/02-config-screen.png)
 
 ## Configuration
 
-Every option is available 1:1 in-game via **Mod Menu** (Fabric) or **Mods → Config** (Forge / NeoForge), or in `config/keep_but_penalty.toml`:
+All 13 options are available 1:1 in-game via **Mod Menu** (Fabric) or **Mods → Config** (Forge / NeoForge), or in `config/keep_but_penalty.toml`:
 
 ```toml
 [death]
@@ -32,7 +32,8 @@ keepInventory = true
 skipOnPvp = false
 experienceKeepRatio = 0.75
 minRespawnFoodLevel = 6
-respawnDebuffSeconds = 0
+respawnDebuffDurationsSecondsByDeath = []
+respawnDebuffStreakResetSeconds = 600
 showRespawnSummary = true
 
 [durability]
