@@ -1,8 +1,8 @@
-# Keep But Penalty — Feature Map (2.1.0)
+# Keep But Penalty — Feature Map (2.1.1)
 
 ## Architecture Overview
 
-Keep But Penalty 2.1.0 is a zero-dependency multi-loader mod sharing a single `common` codebase across 12 targets (`1.20.1` Fabric/Forge, `1.21.1` Fabric/NeoForge, `26.1.2` Fabric/NeoForge, `26.2` Fabric/NeoForge, `26.3` Fabric/NeoForge, `26.4` Fabric/NeoForge) using thin version bridges (`v120`, `v121`, `v26` + `v26_1`/`v26_4`).
+Keep But Penalty 2.1.1 is a zero-dependency multi-loader mod sharing a single `common` codebase across 12 targets (`1.20.1` Fabric/Forge, `1.21.1` Fabric/NeoForge, `26.1.2` Fabric/NeoForge, `26.2` Fabric/NeoForge, `26.3` Fabric/NeoForge, `26.4.1` Fabric/NeoForge) using thin version bridges (`v120`, `v121`, `v26` + `v26_1`/`v26_4`).
 
 ```
 common/src/main/java/dev/rinchan/keepbutpenalty/
@@ -27,7 +27,7 @@ common/src/main/java/dev/rinchan/keepbutpenalty/
 
 ## Version-Specific Bridges (`common/src/{v120,v121,v26}/`)
 
-| Component | `v120` (1.20.1) | `v121` (1.21.1) | `v26` (26.1.2 / 26.2 / 26.3 / 26.4) |
+| Component | `v120` (1.20.1) | `v121` (1.21.1) | `v26` (26.1.2 / 26.2 / 26.3 / 26.4.1) |
 | :--- | :--- | :--- | :--- |
 | `VersionBridge` | `ResourceLocation`, `#keep_but_penalty:excluded` tag, 3-arg `hurtAndBreak`, `MOB_EFFECT.get` | `ResourceLocation`, `#keep_but_penalty:excluded` tag, `hurtAndBreak(int, LivingEntity/ServerLevel, ...)`, `MOB_EFFECT.getHolder` | `Identifier`, `#keep_but_penalty:excluded` tag, `hurtAndBreak(int, LivingEntity/ServerLevel, ...)`, `MOB_EFFECT.get` |
 | `GameRulesMixin` | `GameRules.getBoolean` (`RULE_KEEPINVENTORY`) | `GameRules.getBoolean` (`RULE_KEEPINVENTORY`) | `GameRules.get` (`KEEP_INVENTORY`) |

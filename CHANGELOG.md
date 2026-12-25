@@ -2,6 +2,11 @@
 
 All notable changes to **Keep But Penalty** are documented in this file.
 
+## [2.1.1] - 2026-12-26
+
+### Added
+- **Minecraft `26.4.1` support**: Updated the `26.4` profiles to `26.4.1` for Fabric (`0.20.1`) and NeoForge (`26.4.1.5-beta`).
+
 ## [2.1.0] - 2026-12-19
 
 ### Changed
